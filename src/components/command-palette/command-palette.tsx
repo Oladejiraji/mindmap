@@ -39,6 +39,9 @@ export function CommandPalette() {
   const [confirming, setConfirming] = useState<Command | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
+  // Whether it closed because something was picked: then what runs (a rename
+  // field, a popover) keeps the focus, instead of it going back.
+  const pickedRef = useRef(false);
   const listId = useId();
   useGlobalCommands();
 
@@ -94,6 +97,7 @@ export function CommandPalette() {
   const resultTerms = words(shown?.query ?? text);
 
   const pick = (item: PaletteItem) => {
+    pickedRef.current = true;
     setCommandPaletteOpen(false);
     switch (item.kind) {
       case "command":
@@ -130,6 +134,11 @@ export function CommandPalette() {
           <Dialog.Backdrop className="fixed inset-0 z-50 bg-foreground/5 transition-opacity duration-150 data-starting-style:opacity-0 data-ending-style:opacity-0" />
           <Dialog.Popup
             initialFocus={inputRef}
+            finalFocus={() => {
+              const restore = !pickedRef.current;
+              pickedRef.current = false;
+              return restore;
+            }}
             aria-label="Commands and search"
             className="corner-squircle fixed top-[18vh] left-1/2 z-50 flex max-h-[60vh] w-[calc(100vw-32px)] max-w-140 -translate-x-1/2 flex-col rounded-4xl bg-surface-modal p-1.5 shadow-large outline-none transition-[opacity,scale] duration-150 ease-out data-starting-style:scale-[0.98] data-starting-style:opacity-0 data-ending-style:opacity-0 motion-reduce:transition-opacity"
           >
