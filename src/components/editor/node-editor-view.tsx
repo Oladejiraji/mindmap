@@ -22,6 +22,8 @@ import { routes } from "@/lib/routes";
 import { useEditPreview } from "@/lib/edit-preview";
 import { NodeDocumentPane } from "./node-document-pane";
 import { usePanelCommands } from "./use-panel-commands";
+import { useSuggestionCommands } from "./use-suggestion-commands";
+import { useReplyCommands } from "@/components/chat/use-reply-commands";
 import { NodeChat } from "@/components/chat/node-chat";
 import { cn } from "@/lib/utils";
 import { Tip } from "@/components/ui/tooltip";
@@ -82,6 +84,8 @@ export function NodeEditorView({
   }
 
   usePanelCommands({ open, tab, setTab, onClose, onFullScreen });
+  useSuggestionCommands({ nodeId, enabled: open });
+  useReplyCommands({ nodeId, enabled: open });
 
   // A suggested edit to this node, if one is waiting.
   const preview = useEditPreview();

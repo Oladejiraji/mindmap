@@ -13,6 +13,9 @@ import { handleError } from "@/lib/handle-error";
 import { Tip } from "@/components/ui/tooltip";
 import { CanvasViewIcon } from "@/components/icons/canvas-view-icon";
 import { Kbd } from "@/components/ui/kbd";
+import { useSuggestionCommands } from "@/components/editor/use-suggestion-commands";
+import { useFullChatCommands } from "./use-full-chat-commands";
+import { useReplyCommands } from "./use-reply-commands";
 import { NodeConversation } from "./conversation";
 import { NodeComposer } from "./node-composer";
 import { ChatScroller } from "./chat-scroller";
@@ -56,6 +59,9 @@ export function FullNodeChat({
   onDocOpenChange: (open: boolean) => void;
 }) {
   const path = useMemo(() => walkAncestors(buildNodeMap(nodes), nodeId), [nodes, nodeId]);
+  useFullChatCommands({ docOpen, onDocOpenChange, onCollapse });
+  useReplyCommands({ nodeId, enabled: true });
+  useSuggestionCommands({ nodeId, enabled: true });
   const node = path.at(-1);
   const parentNotes = path
     .slice(0, -1)
