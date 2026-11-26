@@ -30,8 +30,8 @@ export const SHORTCUTS = [
       {
         id: "search",
         combo: ["⌘", "K"],
-        label: "Search",
-        hint: "Find a node or project by its title or document.",
+        label: "Commands and search",
+        hint: "Run an action for where you are, or find a node or project.",
       },
     ],
   },
