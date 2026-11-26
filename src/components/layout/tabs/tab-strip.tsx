@@ -20,7 +20,8 @@ import { Tab, pinnedTabBox, tabBox, type TabData } from "./tab";
 import { TabSurface, useTabSurface } from "./tab-surface";
 import { TabSearch } from "./tab-search";
 import { EarlyTabClicksScript, useEarlyTabClicks } from "./early-tab-clicks";
-import { useTabShortcuts } from "./use-tab-shortcuts";
+import { useTabShortcuts, type TabShortcutActions } from "./use-tab-shortcuts";
+import { useTabCommands } from "./use-tab-commands";
 import { useUnreadTabs } from "./use-unread-tabs";
 import { tabHref } from "./tab-href";
 import { useCloseTab } from "./use-close-tab";
@@ -116,7 +117,7 @@ export function TabStrip({ initialTabs }: { initialTabs?: OpenTabs }) {
     const tab = i < 0 ? tabs.at(-1) : tabs[i];
     if (tab) router.push(tab.href);
   };
-  useTabShortcuts({
+  const tabActions: TabShortcutActions = {
     goTo,
     step: (direction) => {
       if (!tabs.length) return;
@@ -131,6 +132,11 @@ export function TabStrip({ initialTabs }: { initialTabs?: OpenTabs }) {
     },
     reopenClosed: () => void reopenLast(),
     openSearch: () => setSearchOpen(true),
+  };
+  useTabShortcuts(tabActions);
+  useTabCommands(tabActions, {
+    canClose: onNewProject || (!!activeThread && !tabs[activeIndex]?.pinned),
+    renameCurrent: activeThread ? () => setEditingId(activeThread._id) : undefined,
   });
 
   // Keyboard focus inside the strip: only one tab is in the Tab order (the
