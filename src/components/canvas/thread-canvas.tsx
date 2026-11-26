@@ -57,6 +57,7 @@ import {
 } from "./nodes";
 import { useAuthedConvexQuery } from "@/lib/use-authed-query";
 import { GhostNode, type GhostNodeData } from "./nodes/ghost-node";
+import { useCanvasCommands } from "./use-canvas-commands";
 import { branchSlots } from "@/lib/accept-suggestion";
 
 /** How long Tidy up takes to move the nodes (ms). */
@@ -353,6 +354,12 @@ function ThreadCanvasInner({ threadId }: { threadId: Id<"threads"> }) {
     if (!visible) void setCenter(nx + width / 2, ny + height / 2, { zoom, duration: 300 });
   }, [panelNodeId, hasFlowNodes, flowStore, getInternalNode, getViewport, setCenter]);
 
+  /** Fits the whole map on screen. */
+  const zoomToFit = useCallback(
+    () => void fitView({ padding: 0.4, duration: reduceMotion ? 0 : 300 }),
+    [fitView, reduceMotion],
+  );
+
   /** Glides the nodes to `targets` (instantly with reduced motion), then fits the view. */
   const moveNodes = useCallback(
     (targets: Map<string, LayoutPosition>) => {
@@ -366,10 +373,9 @@ function ThreadCanvasInner({ threadId }: { threadId: Id<"threads"> }) {
             return { ...n, position: { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k } };
           }),
         );
-      const fit = () => void fitView({ padding: 0.4, duration: reduceMotion ? 0 : 300 });
       if (reduceMotion) {
         at(1);
-        requestAnimationFrame(fit);
+        requestAnimationFrame(zoomToFit);
         return;
       }
       const start = performance.now();
@@ -377,11 +383,11 @@ function ThreadCanvasInner({ threadId }: { threadId: Id<"threads"> }) {
         const t = Math.min(1, (now - start) / TIDY_DURATION);
         at(1 - (1 - t) ** 3);
         if (t < 1) requestAnimationFrame(step);
-        else fit();
+        else zoomToFit();
       };
       requestAnimationFrame(step);
     },
-    [getNodes, setFlowNodes, fitView, reduceMotion],
+    [getNodes, setFlowNodes, zoomToFit, reduceMotion],
   );
 
   /**
@@ -487,6 +493,22 @@ function ThreadCanvasInner({ threadId }: { threadId: Id<"threads"> }) {
   );
 
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+
+  useCanvasCommands({
+    threadId,
+    nodes,
+    targetId: panelNodeId ?? selectedNodeId,
+    panelId: panelNodeId,
+    // Not under the chat view or a node's full-screen chat.
+    canvasShown: searchParams.get("view") !== "chat" && !searchParams.get("chat"),
+    createBranch,
+    tidy: tidyUp,
+    zoomToFit,
+    togglePanel,
+    toggleShortcuts: () => setShortcutsOpen((open) => !open),
+    exportNode: handleExportNode,
+    deleteNode: handleDeleteNode,
+  });
 
   if (isLoading) {
     return (
