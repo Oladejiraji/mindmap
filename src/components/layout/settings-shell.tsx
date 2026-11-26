@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import { ChevronLeftIcon } from "@/components/icons/chevron-down";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   ArrowUpRight,
   Building2,
@@ -20,7 +20,8 @@ import { HotkeysIcon } from "@/components/icons/hotkeys-icon";
 import { PreferencesIcon } from "@/components/icons/preferences-icon";
 import { InviteIcon } from "@/components/icons/invite-icon";
 import { UserAvatar } from "@/components/shared/user-avatar";
-import { SETTINGS_PAGES } from "@/components/layout/settings/settings-pages";
+import { SETTINGS_PAGES, settingsCommands } from "@/components/layout/settings/settings-pages";
+import { useCommands } from "@/lib/commands/registry";
 import { routes } from "@/lib/routes";
 import { cn } from "@/lib/utils";
 import { navRow, navRowActive } from "@/components/layout/sidebar/nav-row";
@@ -98,6 +99,9 @@ function Soon({ icon, children }: { icon: ReactNode; children: ReactNode }) {
 }
 
 export function SettingsShell({ children }: { children: ReactNode }) {
+  const router = useRouter();
+  // On settings, its pages come first in the palette.
+  useCommands("page", () => settingsCommands((href) => router.push(href)));
   return (
     <div className="flex h-svh overflow-hidden bg-sidebar">
       <nav

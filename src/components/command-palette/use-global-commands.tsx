@@ -6,7 +6,7 @@ import { useCommands } from "@/lib/commands/registry";
 import { routes } from "@/lib/routes";
 import { FolderPlusIcon } from "@/components/icons/folder-icons";
 import { HomeIcon } from "@/components/icons/sidebar-toggle";
-import { SETTINGS_PAGES } from "@/components/layout/settings/settings-pages";
+import { settingsCommands } from "@/components/layout/settings/settings-pages";
 
 /** Commands that work on every page: going places, and starting a project. */
 export function useGlobalCommands() {
@@ -27,13 +27,7 @@ export function useGlobalCommands() {
       icon: <HomeIcon />,
       run: () => router.push(routes.home),
     },
-    ...SETTINGS_PAGES.map((page) => ({
-      id: `settings:${page.href}`,
-      title: `${page.title} settings`,
-      keywords: ["settings", "preferences"],
-      icon: page.icon,
-      run: () => router.push(page.href),
-    })),
+    ...settingsCommands((href) => router.push(href)),
     {
       id: "get-started",
       title: "Get started",
