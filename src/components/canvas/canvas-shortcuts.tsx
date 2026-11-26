@@ -10,6 +10,7 @@ import { useStoredBoolean } from "@/lib/use-stored-boolean";
 import { getShortcutGroup } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { Tip } from "@/components/ui/tooltip";
+import { Kbd } from "@/components/ui/kbd";
 
 /*
  * Canvas shortcut hints. A bottom-centre pill that teaches how to add
@@ -17,14 +18,6 @@ import { Tip } from "@/components/ui/tooltip";
  * button) opens the full list. Dismissing it is remembered; a small
  * keyboard button stays to bring it back.
  */
-
-export function Kbd({ children }: { children: React.ReactNode }) {
-  return (
-    <kbd className="inline-flex h-5 min-w-5 items-center justify-center rounded-sm bg-surface-container px-1 font-sans text-caption-lg font-medium text-fg-secondary inset-ring-[0.5px] inset-ring-border-strong">
-      {children}
-    </kbd>
-  );
-}
 
 const CANVAS_SHORTCUTS = getShortcutGroup("Canvas");
 

@@ -19,7 +19,7 @@ import { useSlashToFocus } from "./use-slash-to-focus";
 import { NodeConversation } from "./conversation";
 import { RenderIf } from "@/components/shared/render-if";
 import { CanvasPanel } from "@/components/thread/canvas-panel";
-import { Kbd } from "@/components/canvas/canvas-shortcuts";
+import { Kbd } from "@/components/ui/kbd";
 import { markdownToPlainText } from "@/lib/markdown";
 import { useAuthedConvexQuery } from "@/lib/use-authed-query";
 

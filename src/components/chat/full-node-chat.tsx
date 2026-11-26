@@ -12,7 +12,7 @@ import { markdownToPlainText } from "@/lib/markdown";
 import { handleError } from "@/lib/handle-error";
 import { Tip } from "@/components/ui/tooltip";
 import { CanvasViewIcon } from "@/components/icons/canvas-view-icon";
-import { Kbd } from "@/components/canvas/canvas-shortcuts";
+import { Kbd } from "@/components/ui/kbd";
 import { NodeConversation } from "./conversation";
 import { NodeComposer } from "./node-composer";
 import { ChatScroller } from "./chat-scroller";

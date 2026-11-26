@@ -3,7 +3,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { ThinkingOrb } from "thinking-orbs";
 import { Plus } from "lucide-react";
-import { Kbd } from "@/components/canvas/canvas-shortcuts";
+import { Kbd } from "@/components/ui/kbd";
 import { LogoIcon } from "@/components/icons/sidebar-toggle";
 import { CheckIcon } from "@/components/icons/check-icon";
 import { MODELS } from "@/components/auth-canvas/models-menu";
