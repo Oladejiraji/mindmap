@@ -86,6 +86,7 @@ export function NodePanel() {
           <NodeEditorView
             threadId={threadId}
             nodeId={shownId as Id<"nodes">}
+            open={open}
             onClose={close}
             onFullScreen={openFullScreen}
           />

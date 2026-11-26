@@ -21,6 +21,7 @@ import { formatRelativeTime } from "@/lib/format-time";
 import { routes } from "@/lib/routes";
 import { useEditPreview } from "@/lib/edit-preview";
 import { NodeDocumentPane } from "./node-document-pane";
+import { usePanelCommands } from "./use-panel-commands";
 import { NodeChat } from "@/components/chat/node-chat";
 import { cn } from "@/lib/utils";
 import { Tip } from "@/components/ui/tooltip";
@@ -41,11 +42,14 @@ type Tab = "content" | "chat";
 export function NodeEditorView({
   threadId,
   nodeId,
+  open,
   onClose,
   onFullScreen,
 }: {
   threadId: Id<"threads">;
   nodeId: Id<"nodes">;
+  /** Whether the panel is open: it stays mounted while it animates shut. */
+  open: boolean;
   onClose: () => void;
   /** Opens this node's chat full screen (the project's Chat view). */
   onFullScreen?: () => void;
@@ -76,6 +80,8 @@ export function NodeEditorView({
     );
     setInitializedFor(pickKey);
   }
+
+  usePanelCommands({ open, tab, setTab, onClose, onFullScreen });
 
   // A suggested edit to this node, if one is waiting.
   const preview = useEditPreview();
