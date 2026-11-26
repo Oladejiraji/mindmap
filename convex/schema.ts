@@ -92,7 +92,9 @@ export default defineSchema({
     orgId: v.optional(v.id("organizations")),
     /** How many AI replies are being written in this project right now (its tab shows a spinner). */
     replying: v.optional(v.number()),
-  }).index("by_userId", ["userId"]),
+  })
+    .index("by_userId", ["userId"])
+    .searchIndex("search_name", { searchField: "name", filterFields: ["userId"] }),
 
   /**
    * The projects a user has open as tabs, left to right by `order`.
@@ -141,7 +143,10 @@ export default defineSchema({
   })
     .index("by_threadId", ["threadId"])
     .index("by_parentId", ["parentId"])
-    .index("by_userId_and_threadId", ["userId", "threadId"]),
+    .index("by_userId_and_threadId", ["userId", "threadId"])
+    // For search: one searched field per index, so titles and documents each get one.
+    .searchIndex("search_title", { searchField: "title", filterFields: ["userId"] })
+    .searchIndex("search_content", { searchField: "content", filterFields: ["userId"] }),
 
   chats: defineTable({
     nodeId: v.id("nodes"),
