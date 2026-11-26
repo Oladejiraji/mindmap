@@ -1,0 +1,15 @@
+import type { ReactNode } from "react";
+import { Building2, SquareUser } from "lucide-react";
+import { HotkeysIcon } from "@/components/icons/hotkeys-icon";
+import { PreferencesIcon } from "@/components/icons/preferences-icon";
+import { UserAvatar } from "@/components/shared/user-avatar";
+import { routes } from "@/lib/routes";
+
+/** The settings pages that exist, in nav order: for the settings tab and the command palette. */
+export const SETTINGS_PAGES: readonly { href: string; title: string; icon: ReactNode }[] = [
+  { href: routes.settingsAccount, title: "Account", icon: <UserAvatar size={16} /> },
+  { href: routes.settingsPreferences, title: "Preferences", icon: <PreferencesIcon className="size-4 text-fg-secondary" /> },
+  { href: routes.settingsHotkeys, title: "Hotkeys", icon: <HotkeysIcon className="size-4 text-fg-secondary" /> },
+  { href: routes.settingsWorkspace, title: "Workspace", icon: <Building2 className="size-4 text-fg-secondary" /> },
+  { href: routes.settingsTeams, title: "Teams", icon: <SquareUser className="size-4 text-fg-secondary" /> },
+];

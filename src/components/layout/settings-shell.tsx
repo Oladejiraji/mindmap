@@ -20,6 +20,7 @@ import { HotkeysIcon } from "@/components/icons/hotkeys-icon";
 import { PreferencesIcon } from "@/components/icons/preferences-icon";
 import { InviteIcon } from "@/components/icons/invite-icon";
 import { UserAvatar } from "@/components/shared/user-avatar";
+import { SETTINGS_PAGES } from "@/components/layout/settings/settings-pages";
 import { routes } from "@/lib/routes";
 import { cn } from "@/lib/utils";
 import { navRow, navRowActive } from "@/components/layout/sidebar/nav-row";
@@ -59,33 +60,12 @@ function NavLink({ href, children }: { href: string; children: ReactNode }) {
   );
 }
 
-const PAGES: Record<string, { title: string; icon: ReactNode }> = {
-  [routes.settingsAccount]: {
-    title: "Account",
-    icon: <UserAvatar size={16} />,
-  },
-  [routes.settingsPreferences]: {
-    title: "Preferences",
-    icon: <PreferencesIcon className="size-4 text-fg-secondary" />,
-  },
-  [routes.settingsHotkeys]: {
-    title: "Hotkeys",
-    icon: <HotkeysIcon className="size-4 text-fg-secondary" />,
-  },
-  [routes.settingsWorkspace]: {
-    title: "Workspace",
-    icon: <Building2 className="size-4 text-fg-secondary" />,
-  },
-  [routes.settingsTeams]: {
-    title: "Teams",
-    icon: <SquareUser className="size-4 text-fg-secondary" />,
-  },
-};
+const PAGES = new Map(SETTINGS_PAGES.map((page) => [page.href, page]));
 
 /* The current page as a tab in its hover style: a rounded pill on the
  * strip, not joined to the panel (so no seam line). */
 function PageTab() {
-  const page = PAGES[usePathname()];
+  const page = PAGES.get(usePathname());
   return (
     <div className="flex h-10 shrink-0 items-end">
       {page && (
