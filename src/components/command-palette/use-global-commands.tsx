@@ -1,8 +1,9 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { PartyPopper } from "lucide-react";
+import { Keyboard, PartyPopper } from "lucide-react";
 import { useCommands } from "@/lib/commands/registry";
+import { openShortcutsPanel } from "@/lib/shortcuts-panel";
 import { routes } from "@/lib/routes";
 import { FolderPlusIcon } from "@/components/icons/folder-icons";
 import { HomeIcon } from "@/components/icons/sidebar-toggle";
@@ -28,6 +29,14 @@ export function useGlobalCommands() {
       keywords: ["projects", "all"],
       icon: <HomeIcon />,
       run: () => router.push(routes.home),
+    },
+    {
+      id: "keyboard-shortcuts",
+      title: "Keyboard shortcuts",
+      keywords: ["hotkeys", "keys", "help"],
+      icon: <Keyboard />,
+      shortcut: "all-shortcuts",
+      run: openShortcutsPanel,
     },
     ...settingsCommands((href) => router.push(href)),
     {

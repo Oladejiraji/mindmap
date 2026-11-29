@@ -45,6 +45,7 @@ import { ZoomControls } from "./zoom-controls";
 import { CanvasContextMenu } from "./canvas-context-menu";
 import { useCanvasFileDrop } from "./canvas-file-drop";
 import { dropPositions } from "@/lib/dropped-files";
+import { canvasSelection } from "@/lib/canvas-hints";
 
 /*
  * A project's canvas: its nodes as cards where they were put, and the
@@ -231,6 +232,13 @@ function Canvas({ projectId }: { projectId: Id<"projects"> }) {
   const focusId = searchParams.get("focus");
   const focused = focusId ? nodes?.find((n) => n._id === focusId && n.data.type !== "group") : undefined;
 
+  // What the hint pill describes.
+  const hintSelection = canvasSelection({
+    nodes: selectedIds.flatMap((id) => byId.get(id) ?? []),
+    connections: selectedEdgeIds.size,
+    suggestionNodeIds: previews.waiting,
+  });
+
   // Dropped markdown files become documents, in a row from where they fell.
   const fileDrop = useCanvasFileDrop({
     enabled: !focused,
@@ -367,7 +375,7 @@ function Canvas({ projectId }: { projectId: Id<"projects"> }) {
                 />
               </ReactFlow>
             </CanvasContextMenu>
-            <CanvasShortcuts expanded={shortcutsOpen} onExpandedChange={setShortcutsOpen} />
+            <CanvasShortcuts selection={hintSelection} expanded={shortcutsOpen} onExpandedChange={setShortcutsOpen} />
           </div>
           <RenderIf condition={!!focused}>
             <div className="absolute inset-0 z-30 bg-background bg-(image:--gradient-panel) motion-safe:animate-in motion-safe:fade-in-0 motion-safe:zoom-in-98">
