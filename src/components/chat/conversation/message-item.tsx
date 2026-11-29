@@ -35,9 +35,15 @@ export function MessageItem({
     // data-role: so it can indent replies to line up with its composer.
     <div data-message data-role={message.role} className="group/msg">
       <RenderIf condition={isReply && !!reads}>
-        <ReplySteps reads={reads ?? []} priorMessages={priorMessages} />
+        <ReplySteps
+          message={message}
+          reads={reads ?? []}
+          priorMessages={priorMessages}
+          suggested={!!suggestion || !!message.draftingSuggestion}
+        />
       </RenderIf>
-      <MessageBubble message={message} />
+      {/* With the steps line above, it says "Thinking…", so the bubble doesn't too. */}
+      <MessageBubble message={message} thinking={!(isReply && reads)} />
       {suggestion && <SuggestionCard suggestion={suggestion} />}
       <RenderIf condition={!suggestion && !!message.isStreaming && !!message.draftingSuggestion}>
         <SuggestionPlaceholder draft={message.draftSuggestion} />
