@@ -1,16 +1,14 @@
 "use client";
 
 import { memo } from "react";
-import { Handle, Position, type NodeProps } from "@xyflow/react";
+import { Position, type NodeProps } from "@xyflow/react";
+import { CustomHandle } from "@/components/auth-canvas/custom-handle";
 import { NODE_META } from "@/components/nodes/meta";
 import { EditMarkdown } from "@/components/shared/edit-markdown";
 import { RenderIf } from "@/components/shared/render-if";
 import { toggleSkipped } from "@/lib/suggestion-review";
 import { cn } from "@/lib/utils";
 import type { GhostNode } from "./suggestion-previews";
-
-/** Hidden handles, so the dashed lines of a suggestion can end on a ghost. */
-const hiddenHandle = "opacity-0! pointer-events-none!";
 
 /**
  * A node the AI suggests, where it will go if accepted: dashed and faded,
@@ -25,13 +23,15 @@ export const GhostCard = memo(function GhostCard({ data }: NodeProps<GhostNode>)
   return (
     <div
       className={cn(
-        "group flex size-full flex-col overflow-hidden rounded-3xl border border-dashed border-brand-solid/40 bg-white/70 transition-opacity motion-safe:animate-in motion-safe:fade-in-0",
+        "group relative flex size-full flex-col rounded-3xl border border-dashed border-brand-solid/40 bg-white/70 p-2 transition-opacity motion-safe:animate-in motion-safe:fade-in-0",
         skipped && "opacity-40",
       )}
     >
-      <Handle type="target" position={Position.Left} className={hiddenHandle} isConnectable={false} />
-      <div className="flex h-10 shrink-0 items-center gap-1.5 px-3 text-fg-secondary">
-        <meta.icon className="size-4 shrink-0 opacity-60" />
+      <CustomHandle type="target" position={Position.Left} isConnectable={false} />
+      <div className="flex h-5 shrink-0 items-center gap-1 text-fg-secondary">
+        <span className="flex size-5 shrink-0 items-center justify-center opacity-60">
+          <meta.icon className="size-3.5" />
+        </span>
         <span className="min-w-0 truncate text-body-sm font-medium">{title}</span>
         <span className="shrink-0 text-caption-lg text-fg-tertiary">· suggested</span>
         <button
@@ -51,15 +51,15 @@ export const GhostCard = memo(function GhostCard({ data }: NodeProps<GhostNode>)
           {skipped ? "Skipped · Undo" : "Skip"}
         </button>
       </div>
-      <RenderIf condition={type === "document" && !!content}>
-        <div className="nowheel node-markdown min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-3 text-fg-secondary">
-          <EditMarkdown markdown={content} />
-        </div>
-      </RenderIf>
-      <RenderIf condition={type === "chat"}>
-        <p className="px-3 text-body-sm text-fg-tertiary">A new chat.</p>
-      </RenderIf>
-      <Handle type="source" position={Position.Right} className={hiddenHandle} isConnectable={false} />
+      <div className="nowheel node-markdown mt-3 min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-lg bg-background-2/70 p-2 text-fg-secondary [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <RenderIf condition={type === "document"}>
+          <EditMarkdown markdown={content || "An empty document."} />
+        </RenderIf>
+        <RenderIf condition={type === "chat"}>
+          <p className="text-body-sm text-fg-tertiary">A new chat.</p>
+        </RenderIf>
+      </div>
+      <CustomHandle type="source" position={Position.Right} isConnectable={false} />
     </div>
   );
 });

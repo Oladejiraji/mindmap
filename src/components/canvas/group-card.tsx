@@ -1,7 +1,8 @@
 "use client";
 
 import { memo, useState } from "react";
-import { Handle, Position, type NodeProps } from "@xyflow/react";
+import { Position, type NodeProps } from "@xyflow/react";
+import { CustomHandle } from "@/components/auth-canvas/custom-handle";
 import { Menu } from "@base-ui/react/menu";
 import { Ellipsis } from "lucide-react";
 import { NODE_META } from "@/components/nodes/meta";
@@ -10,8 +11,6 @@ import { useCanvasActions } from "./canvas-actions";
 import { NodeTitle } from "./nodes/node-title";
 import type { GroupNode } from "./use-flow-nodes";
 
-const handle =
-  "size-3! rounded-full! border-2! border-white! bg-foreground/25! opacity-0 transition-opacity group-hover:opacity-100";
 const item =
   "corner-squircle flex cursor-pointer items-center gap-2 rounded-[14px] px-2 py-1.5 outline-none data-highlighted:bg-background-4";
 
@@ -33,12 +32,14 @@ export const GroupCard = memo(function GroupCard({ data: { node, members }, sele
         "group relative size-full cursor-grab active:cursor-grabbing",
         boxed
           ? "rounded-4xl bg-foreground/3 inset-ring-[0.5px] inset-ring-border-default"
-          : "flex items-center rounded-2xl bg-white shadow-node",
+          : "flex items-center rounded-3xl bg-white p-2 shadow-node",
         selected && "ring-2 ring-ring",
       )}
     >
-      <div className={cn("flex h-9 items-center gap-1.5 px-3", boxed && "absolute top-1 right-1 left-1")}>
-        <Icon className="size-4 shrink-0 text-fg-tertiary" />
+      <div className={cn("flex h-5 w-full items-center gap-1", boxed && "absolute top-3 right-3 left-3 w-auto")}>
+        <span className="flex size-5 shrink-0 items-center justify-center text-fg-secondary">
+          <Icon className="size-3.5" />
+        </span>
         <NodeTitle
           id={node._id}
           title={node.title}
@@ -55,7 +56,7 @@ export const GroupCard = memo(function GroupCard({ data: { node, members }, sele
           />
         </span>
       </div>
-      <Handle type="source" position={Position.Right} className={handle} />
+      <CustomHandle type="source" position={Position.Right} />
     </div>
   );
 });

@@ -27,51 +27,64 @@ export function ChatView({ node, mode }: NodeViewProps) {
   }, [nodes, edges, node._id]);
   // Stop and Try again in the palette: one chat at a time, the one in focus.
   useReplyCommands({ nodeId: node._id, enabled: mode === "focus" });
-  // Full screen reads like a page; in a card, everything sits closer to the edges.
-  const column = mode === "focus" ? "mx-auto w-full max-w-175" : "w-full";
-
-  return (
-    <ChatScroller
-      conversationKey={node._id}
-      turnKey={turnKey}
-      footer={
-        <div className={column}>
-          <NodeComposer nodeId={node._id} disabled={!!error} className={mode === "focus" ? "px-2 pt-3 pb-2" : "p-2"} />
-        </div>
-      }
-    >
-      {error ? (
-        <div className="flex flex-1 flex-col items-center justify-center gap-3 px-4 text-center">
-          <p className="text-body-sm text-fg-secondary">Couldn&apos;t load this conversation.</p>
-          <button
-            onClick={() => void refetch()}
-            className="text-body-sm font-medium text-fg-primary underline-offset-4 hover:underline"
-          >
-            Try again
-          </button>
-        </div>
-      ) : (
-        // Your bubbles to the composer's edge, replies (plain text) to its
-        // text. --turn-offset: the space kept above and below the turn.
-        <div
-          className={cn(
-            column,
-            "flex flex-1 flex-col [&_[data-role=assistant]]:px-3",
-            mode === "focus" ? "px-2 py-6 [--turn-offset:48px]" : "px-2 py-3 [--turn-offset:24px]",
-          )}
-        >
-          <NodeConversation
-            nodeId={node._id}
-            reads={reads}
-            live
-            empty={
-              <div className="flex flex-1 items-center justify-center px-4 text-center">
-                <p className="text-body-sm text-fg-tertiary">No messages yet.</p>
-              </div>
-            }
-          />
-        </div>
+  const composer = (
+    <NodeComposer nodeId={node._id} disabled={!!error} className={mode === "focus" ? "px-2 pt-3 pb-2" : undefined} />
+  );
+  const conversation = error ? (
+    <div className="flex flex-1 flex-col items-center justify-center gap-3 px-4 text-center">
+      <p className="text-body-sm text-fg-secondary">Couldn&apos;t load this conversation.</p>
+      <button
+        onClick={() => void refetch()}
+        className="text-body-sm font-medium text-fg-primary underline-offset-4 hover:underline"
+      >
+        Try again
+      </button>
+    </div>
+  ) : (
+    // Your bubbles to the composer's edge, replies (plain text) to its
+    // text. --turn-offset: the space kept above and below the turn.
+    <div
+      className={cn(
+        "flex flex-1 flex-col [&_[data-role=assistant]]:px-3",
+        mode === "focus" ? "mx-auto w-full max-w-175 px-2 py-6 [--turn-offset:48px]" : "w-full px-1 py-2 [--turn-offset:16px]",
       )}
-    </ChatScroller>
+    >
+      <NodeConversation
+        nodeId={node._id}
+        reads={reads}
+        live
+        empty={
+          <div className="flex flex-1 items-center justify-center px-4 text-center">
+            <p className="text-body-sm text-fg-tertiary">No messages yet.</p>
+          </div>
+        }
+      />
+    </div>
+  );
+
+  // Full screen: a page, the composer under the conversation.
+  if (mode === "focus") {
+    return (
+      <ChatScroller
+        conversationKey={node._id}
+        turnKey={turnKey}
+        footer={<div className="mx-auto w-full max-w-175">{composer}</div>}
+      >
+        {conversation}
+      </ChatScroller>
+    );
+  }
+
+  // In its blue card: the conversation in the old node's darker inset box
+  // (its colours flipped for it), the composer under it on the card.
+  return (
+    <div className="flex h-full flex-col gap-2">
+      <div className="dark min-h-0 flex-1 overflow-hidden rounded-lg bg-ring text-fg-primary shadow-node-inset">
+        <ChatScroller conversationKey={node._id} turnKey={turnKey} footer={null}>
+          {conversation}
+        </ChatScroller>
+      </div>
+      {composer}
+    </div>
   );
 }

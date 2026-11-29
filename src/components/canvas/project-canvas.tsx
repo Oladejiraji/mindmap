@@ -303,6 +303,8 @@ function Canvas({ projectId }: { projectId: Id<"projects"> }) {
                 if (e.metaKey || e.ctrlKey) addNode("chat", { x: e.clientX, y: e.clientY });
               }}
               nodeTypes={nodeTypes}
+            // Stepped lines, as the old canvas drew them.
+            defaultEdgeOptions={{ type: "smoothstep" }}
               fitView={!savedViewport}
               fitViewOptions={{ padding: 0.4 }}
               defaultViewport={savedViewport ?? undefined}

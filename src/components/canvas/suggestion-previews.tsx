@@ -74,8 +74,9 @@ export function useSuggestionPreviews(projectId: Id<"projects">) {
           id: `ghost-edge:${suggestion.suggestionId}:${connect.index}`,
           source: end(connect.from),
           target: end(connect.to),
+          type: "smoothstep",
           selectable: false,
-          style: { strokeDasharray: "4 4", opacity: 0.6 },
+          style: { strokeDasharray: "4 4", opacity: 0.5 },
         });
       }
       for (const edit of suggestion.edits) {
