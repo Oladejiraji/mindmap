@@ -3,19 +3,23 @@
 import { useEffect } from "react";
 
 /**
- * The canvas's one-key shortcuts: C adds a chat, D a document, ? shows the
- * shortcut list. Only while you're on the canvas itself (nothing focused,
- * or a card or the pane): not while typing, and not with a modifier held.
+ * The canvas's one-key shortcuts: C adds a chat, D a document, Enter
+ * focuses the selected node, ? shows the shortcut list. Only while you're
+ * on the canvas itself (nothing focused, or a card or the pane): not while
+ * typing, and not with a modifier held.
  */
 export function useCanvasKeys({
   enabled,
   onNewChat,
   onNewDocument,
+  onFocusSelected,
   onToggleHelp,
 }: {
   enabled: boolean;
   onNewChat: () => void;
   onNewDocument: () => void;
+  /** Focuses the selected node. Undefined when there isn't exactly one. */
+  onFocusSelected?: () => void;
   onToggleHelp: () => void;
 }) {
   // A browser key listener: synchronizing with something outside React.
@@ -34,11 +38,16 @@ export function useCanvasKeys({
       } else if (e.key === "d" || e.key === "D") {
         e.preventDefault();
         onNewDocument();
+      } else if (e.key === "Enter" && onFocusSelected) {
+        // A focused button in a card (its menu) keeps Enter for itself.
+        if (document.activeElement?.tagName === "BUTTON") return;
+        e.preventDefault();
+        onFocusSelected();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [enabled, onNewChat, onNewDocument, onToggleHelp]);
+  }, [enabled, onNewChat, onNewDocument, onFocusSelected, onToggleHelp]);
 }
 
 /** Whether the keyboard is on the canvas: nothing focused, or the pane or a card, and not a text field. */

@@ -23,6 +23,7 @@ import { useMutation } from "convex/react";
 import type { Id } from "@convex/dataModel";
 import { api } from "@convex/api";
 import { NODE_META } from "@/components/nodes/meta";
+import { RenderIf } from "@/components/shared/render-if";
 import { upstreamEdges } from "@/lib/graph";
 import { handleError } from "@/lib/handle-error";
 import { routes } from "@/lib/routes";
@@ -30,6 +31,7 @@ import { getStorageItem, setStorageItem } from "@/lib/storage";
 import { useAuthedConvexQuery } from "@/lib/use-authed-query";
 import { CanvasActionsProvider, type CanvasActions } from "./canvas-actions";
 import { CanvasShortcuts } from "./canvas-shortcuts";
+import { FocusView } from "./focus-view";
 import { NodeCard, type CardNode } from "./node-card";
 import { useCanvasCommands } from "./use-canvas-commands";
 import { useCanvasKeys } from "./use-canvas-keys";
@@ -76,6 +78,9 @@ function Canvas({ projectId }: { projectId: Id<"projects"> }) {
   // Where the pointer last was over the canvas, on screen: where C and D add a node.
   const pointerRef = useRef<{ x: number; y: number } | null>(null);
   const paneRef = useRef<HTMLDivElement>(null);
+  // Whether the node in focus was opened from this canvas: then leaving
+  // goes back in history, rather than adding another step to it.
+  const focusedHereRef = useRef(false);
 
   // Zoom and pan per project, in this browser (they depend on screen
   // size). Without one, the canvas fits the screen.
@@ -84,7 +89,10 @@ function Canvas({ projectId }: { projectId: Id<"projects"> }) {
 
   const actions = useMemo<CanvasActions>(
     () => ({
-      focus: (nodeId) => router.push(routes.focus(projectId, nodeId)),
+      focus: (nodeId) => {
+        focusedHereRef.current = true;
+        router.push(routes.focus(projectId, nodeId));
+      },
       rename: (nodeId, title) => {
         renameNode({ nodeId, title }).catch((err) => handleError(err, "Failed to rename"));
       },
@@ -190,11 +198,30 @@ function Canvas({ projectId }: { projectId: Id<"projects"> }) {
     [fitView, reduceMotion],
   );
 
-  const canvasShown = !searchParams.get("focus") && pathname === routes.project(projectId);
+  // The node in focus, if it's still there. A group has nothing of its own to show.
+  const focusId = searchParams.get("focus");
+  const focused = focusId ? nodes?.find((n) => n._id === focusId && n.data.type !== "group") : undefined;
+  const leaveFocus = useCallback(() => {
+    if (focusedHereRef.current) router.back();
+    else router.replace(routes.project(projectId));
+    focusedHereRef.current = false;
+  }, [router, projectId]);
+
+  const canvasShown = !focused && pathname === routes.project(projectId);
   const toggleShortcuts = useCallback(() => setShortcutsOpen((open) => !open), []);
   const newChat = useCallback(() => addNode("chat"), [addNode]);
   const newDocument = useCallback(() => addNode("document"), [addNode]);
-  useCanvasKeys({ enabled: canvasShown, onNewChat: newChat, onNewDocument: newDocument, onToggleHelp: toggleShortcuts });
+  const focusSelected = useMemo(
+    () => (selectedId ? () => actions.focus(selectedId) : undefined),
+    [selectedId, actions],
+  );
+  useCanvasKeys({
+    enabled: canvasShown,
+    onNewChat: newChat,
+    onNewDocument: newDocument,
+    onFocusSelected: focusSelected,
+    onToggleHelp: toggleShortcuts,
+  });
   useCanvasCommands({
     projectId,
     nodes,
@@ -219,37 +246,45 @@ function Canvas({ projectId }: { projectId: Id<"projects"> }) {
       className="@container relative h-full w-full overflow-hidden"
     >
       <CanvasActionsProvider value={actions}>
-        <ReactFlow<CardNode>
-          nodes={flowNodes}
-          edges={flowEdges}
-          onNodesChange={onNodesChange}
-          onNodeDragStop={onNodeDragStop}
-          onSelectionChange={onSelectionChange}
-          onConnect={onConnect}
-          onConnectEnd={onConnectEnd}
-          isValidConnection={isValidConnection}
-          // ⌘-click (Ctrl-click) on empty canvas: a chat there.
-          onPaneClick={(e) => {
-            if (e.metaKey || e.ctrlKey) addNode("chat", { x: e.clientX, y: e.clientY });
-          }}
-          nodeTypes={nodeTypes}
-          fitView={!savedViewport}
-          fitViewOptions={{ padding: 0.4 }}
-          defaultViewport={savedViewport ?? undefined}
-          onMoveEnd={(_, viewport) => setStorageItem(viewportKey, viewport)}
-          // Deleting goes through the server (and undo), not React Flow's own removal.
-          deleteKeyCode={null}
-          proOptions={{ hideAttribution: true }}
-        >
-          <ZoomControls />
-          <MiniMap
-            nodeStrokeWidth={3}
-            zoomable
-            pannable
-            className="bg-muted/50! border! border-border! rounded-xl! shadow-default!"
-          />
-        </ReactFlow>
-        <CanvasShortcuts expanded={shortcutsOpen} onExpandedChange={setShortcutsOpen} />
+        {/* The canvas stays mounted under a node in focus, so zoom and pan survive. */}
+        <div inert={!!focused} className="absolute inset-0">
+          <ReactFlow<CardNode>
+            nodes={flowNodes}
+            edges={flowEdges}
+            onNodesChange={onNodesChange}
+            onNodeDragStop={onNodeDragStop}
+            onSelectionChange={onSelectionChange}
+            onConnect={onConnect}
+            onConnectEnd={onConnectEnd}
+            isValidConnection={isValidConnection}
+            // ⌘-click (Ctrl-click) on empty canvas: a chat there.
+            onPaneClick={(e) => {
+              if (e.metaKey || e.ctrlKey) addNode("chat", { x: e.clientX, y: e.clientY });
+            }}
+            nodeTypes={nodeTypes}
+            fitView={!savedViewport}
+            fitViewOptions={{ padding: 0.4 }}
+            defaultViewport={savedViewport ?? undefined}
+            onMoveEnd={(_, viewport) => setStorageItem(viewportKey, viewport)}
+            // Deleting goes through the server (and undo), not React Flow's own removal.
+            deleteKeyCode={null}
+            proOptions={{ hideAttribution: true }}
+          >
+            <ZoomControls />
+            <MiniMap
+              nodeStrokeWidth={3}
+              zoomable
+              pannable
+              className="bg-muted/50! border! border-border! rounded-xl! shadow-default!"
+            />
+          </ReactFlow>
+          <CanvasShortcuts expanded={shortcutsOpen} onExpandedChange={setShortcutsOpen} />
+        </div>
+        <RenderIf condition={!!focused}>
+          <div className="absolute inset-0 z-30 bg-background bg-(image:--gradient-panel) motion-safe:animate-in motion-safe:fade-in-0 motion-safe:zoom-in-98">
+            {focused && <FocusView node={focused} onLeave={leaveFocus} />}
+          </div>
+        </RenderIf>
       </CanvasActionsProvider>
     </div>
   );

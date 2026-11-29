@@ -174,6 +174,18 @@ export const SHORTCUTS = [
         hint: "Add a document where the pointer is.",
       },
       {
+        id: "focus-node",
+        combo: ["↵"],
+        label: "Focus",
+        hint: "Show the selected node full screen.",
+      },
+      {
+        id: "leave-focus",
+        combo: ["Esc"],
+        label: "Back to canvas",
+        hint: "Leave the node in focus.",
+      },
+      {
         id: "canvas-shortcuts",
         combo: ["?"],
         label: "Shortcuts",

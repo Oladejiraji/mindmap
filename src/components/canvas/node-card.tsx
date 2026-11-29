@@ -3,7 +3,10 @@
 import { memo } from "react";
 import { Handle, NodeResizer, Position, type Node as FlowNode, type NodeProps } from "@xyflow/react";
 import type { Doc } from "@convex/dataModel";
+import { Maximize2 } from "lucide-react";
 import { RenderIf } from "@/components/shared/render-if";
+import { Kbd } from "@/components/ui/kbd";
+import { Tip } from "@/components/ui/tooltip";
 import { nodeMeta } from "@/components/nodes/meta";
 import { NODE_VIEWS } from "@/components/nodes/views";
 import { cn } from "@/lib/utils";
@@ -49,7 +52,17 @@ export const NodeCard = memo(function NodeCard({ data: { node }, selected }: Nod
           onRename={(_, title) => actions.rename(node._id, title)}
           className="text-fg-primary focus-visible:ring-1 focus-visible:ring-ring"
         />
-        <span className="ml-auto flex shrink-0 items-center">
+        <span className="ml-auto flex shrink-0 items-center gap-0.5">
+          <Tip label={<>Focus <Kbd>↵</Kbd></>} side="top">
+            <button
+              type="button"
+              onClick={() => actions.focus(node._id)}
+              aria-label={`Focus ${node.title}`}
+              className="nodrag flex size-6 cursor-pointer items-center justify-center rounded-md text-fg-tertiary opacity-0 outline-none transition-[opacity,color] group-hover:opacity-100 hover:text-fg-primary focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/50"
+            >
+              <Maximize2 className="size-3.5" />
+            </button>
+          </Tip>
           <NodeMenu onFocus={() => actions.focus(node._id)} onDelete={() => actions.remove([node._id])} />
         </span>
       </div>
