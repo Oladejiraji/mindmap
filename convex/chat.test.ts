@@ -70,8 +70,16 @@ async function setup({ title = "Untitled" } = {}) {
   const t = convexTest(schema, modules);
   rateLimiter.register(t);
   const nodeId = await t.run(async (ctx) => {
-    const threadId = await ctx.db.insert("threads", { userId: "alice", name: title });
-    return await ctx.db.insert("nodes", { userId: "alice", threadId, parentId: null, title });
+    const projectId = await ctx.db.insert("projects", { userId: "alice", name: title, updatedAt: 0 });
+    const nodeId = await ctx.db.insert("nodes", {
+      userId: "alice",
+      projectId,
+      title,
+      position: { x: 0, y: 0 },
+      data: { type: "chat" },
+    });
+    await ctx.db.insert("chats", { projectId, nodeId });
+    return nodeId;
   });
   const messages = () =>
     t.run(async (ctx) => {
@@ -112,7 +120,7 @@ describe("send", () => {
     // The first message names the untitled node, and the project with it.
     const node = await t.run((ctx) => ctx.db.get(nodeId));
     expect(node?.title).toBe("Pricing Strategy");
-    expect((await t.run((ctx) => ctx.db.get(node!.threadId)))?.name).toBe("Pricing Strategy");
+    expect((await t.run((ctx) => ctx.db.get(node!.projectId)))?.name).toBe("Pricing Strategy");
   });
 
   test("leaves a named node's title alone", async () => {
@@ -132,7 +140,7 @@ describe("send", () => {
     expect(await messages()).toHaveLength(2);
   });
 
-  test("only the node's owner can send, retry or stop", async () => {
+  test("only someone who can open the project can send, retry or stop", async () => {
     vi.useFakeTimers();
     const { t, bob, nodeId, messages } = await setup();
     await expect(bob.mutation(api.chat.send, { nodeId, content: "Hi" })).rejects.toMatchObject(NOT_FOUND);
@@ -162,10 +170,7 @@ describe("a failed reply", () => {
     ]);
     // The retry read the question once, and not the failed reply.
     const prompt = model.doStreamCalls[0].prompt.filter((m) => m.role !== "system");
-    // The question, then the current node after it.
-    expect(prompt).toMatchObject([
-      { role: "user", content: [{ type: "text", text: "How should we price?" }, { type: "text" }] },
-    ]);
+    expect(prompt).toMatchObject([{ role: "user", content: [{ type: "text", text: "How should we price?" }] }]);
   });
 
   test("retry is refused unless the last reply failed", async () => {
@@ -236,7 +241,7 @@ describe("the project's reply count (its tab's spinner)", () => {
     const { t, alice, nodeId, messages, runReply } = await setup({ title: "Pricing" });
     const replyingNow = async () => {
       const node = await t.run((ctx) => ctx.db.get(nodeId));
-      return (await t.run((ctx) => ctx.db.get(node!.threadId)))?.replying ?? 0;
+      return (await t.run((ctx) => ctx.db.get(node!.projectId)))?.replying ?? 0;
     };
 
     // Finished
@@ -265,5 +270,39 @@ describe("the project's reply count (its tab's spinner)", () => {
     const reply = (await messages()).at(-1)!;
     await t.mutation(internal.messages.expireReply, { messageId: reply._id });
     expect(await replyingNow()).toBe(0);
+  });
+});
+
+describe("what a reply reads", () => {
+  test("a document connected into the chat is in the prompt, before the conversation", async () => {
+    vi.useFakeTimers();
+    model = replying(["Sure."]);
+    const { t, alice, nodeId, runReply } = await setup({ title: "Pricing" });
+    const docId = await t.run(async (ctx) => {
+      const chat = (await ctx.db.get(nodeId))!;
+      const docId = await ctx.db.insert("nodes", {
+        userId: "alice",
+        projectId: chat.projectId,
+        title: "Plans",
+        position: { x: -400, y: 0 },
+        data: { type: "document" },
+      });
+      await ctx.db.insert("documents", {
+        projectId: chat.projectId,
+        userId: "alice",
+        nodeId: docId,
+        content: "Team is $24 a seat.",
+        version: 1,
+      });
+      await ctx.db.insert("edges", { projectId: chat.projectId, userId: "alice", from: docId, to: nodeId });
+      return docId;
+    });
+    await alice.mutation(api.chat.send, { nodeId, content: "Is Team too expensive?" });
+    await runReply();
+    const system = model.doStreamCalls[0].prompt.find((m) => m.role === "system");
+    expect(system?.content).toContain(
+      '<node id="n1" type="document" title="Plans">\n<block n="1">\nTeam is $24 a seat.\n</block>\n</node>',
+    );
+    expect(docId).toBeDefined();
   });
 });

@@ -9,7 +9,14 @@ import { useAnimatedReplies } from "@/lib/preferences";
 import { STREAM_FADE_MS, rehypeStreamWords } from "@/lib/rehype-stream-words";
 import type { Doc } from "@convex/dataModel";
 
-export function MessageBubble({ message }: { message: Doc<"messages"> }) {
+export function MessageBubble({
+  message,
+  thinking = true,
+}: {
+  message: Doc<"messages">;
+  /** Shows "Thinking…" while a reply has no words yet. Off when something else says it. */
+  thinking?: boolean;
+}) {
   const isUser = message.role === "user";
   const isStreaming = message.isStreaming === true;
   const isEmpty = message.content.length === 0;
@@ -43,7 +50,7 @@ export function MessageBubble({ message }: { message: Doc<"messages"> }) {
           isUser ? "max-w-[75%] rounded-[20px] bg-component px-4 py-2.5 [corner-shape:round]" : "w-full"
         )}
       >
-        {isEmpty && isStreaming ? (
+        {isEmpty && isStreaming && !thinking ? null : isEmpty && isStreaming ? (
           // Waiting for the first words: a "Thinking…" line, not the model's
           // reasoning (that needs the backend to stream it)
           <div className="flex items-center gap-2 text-body-sm" role="status">

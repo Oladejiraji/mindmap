@@ -6,8 +6,8 @@ import type { Id } from "../_generated/dataModel";
  * show one is being written. Called where every reply starts (startReply)
  * and where every reply ends, once (closeReply).
  */
-export async function countReply(ctx: MutationCtx, threadId: Id<"threads">, delta: 1 | -1) {
-  const thread = await ctx.db.get(threadId);
-  if (!thread) return;
-  await ctx.db.patch(threadId, { replying: Math.max(0, (thread.replying ?? 0) + delta) });
+export async function countReply(ctx: MutationCtx, projectId: Id<"projects">, delta: 1 | -1) {
+  const project = await ctx.db.get(projectId);
+  if (!project) return;
+  await ctx.db.patch(projectId, { replying: Math.max(0, (project.replying ?? 0) + delta) });
 }

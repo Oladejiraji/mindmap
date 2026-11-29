@@ -17,7 +17,7 @@ import { TabPreview } from "./tab-preview";
 // Must match MAX_TITLE in convex/lib/validation.ts.
 const MAX_TITLE = 120;
 
-export type TabData = { href: string; title: string; thread?: Doc<"threads"> };
+export type TabData = { href: string; title: string; project?: Doc<"projects"> };
 
 /** The box every tab sits in: 168px, shrinking to 112px when the strip is full. */
 export const tabBox =
@@ -72,7 +72,7 @@ export function Tab({
   /** In the Tab order. Only one tab is; arrow keys move between the rest. */
   focusable?: boolean;
 }) {
-  const Icon = tab.thread ? NodeTabIcon : NewTabIcon;
+  const Icon = tab.project ? NodeTabIcon : NewTabIcon;
   // Double-clicking an inactive tab opens it; only a tab that was already
   // active when the double-click began starts renaming.
   const activeAtPress = useRef(false);
@@ -158,7 +158,7 @@ export function Tab({
               </Link>
             }
           />
-          {!active && tab.thread && (
+          {!active && tab.project && (
             <PreviewCard.Portal>
               <PreviewCard.Positioner
                 side="bottom"
@@ -167,7 +167,7 @@ export function Tab({
                 className="z-50"
               >
                 <PreviewCard.Popup className="corner-squircle origin-(--transform-origin) rounded-4xl bg-surface-modal shadow-large outline-none transition-[opacity,scale] duration-150 ease-out data-starting-style:scale-[0.98] data-starting-style:opacity-0 data-ending-style:opacity-0 data-ending-style:duration-100 motion-reduce:transition-opacity">
-                  <TabPreview thread={tab.thread} />
+                  <TabPreview project={tab.project} />
                 </PreviewCard.Popup>
               </PreviewCard.Positioner>
             </PreviewCard.Portal>
@@ -175,7 +175,7 @@ export function Tab({
         </PreviewCard.Root>
         <RenderIf condition={!pinned}>
           <button
-            aria-label={tab.thread ? `Close ${tab.title}` : "Close new project"}
+            aria-label={tab.project ? `Close ${tab.title}` : "Close new project"}
             onClick={onClose}
             className={cn(
               "absolute right-2.5 flex size-5 cursor-pointer items-center justify-center rounded-md text-fg-tertiary opacity-0 outline-none transition-opacity group-hover/tab:opacity-100 hover:bg-transparent-hover hover:text-fg-primary focus-visible:opacity-100 focus-visible:ring-3 focus-visible:ring-ring/50",

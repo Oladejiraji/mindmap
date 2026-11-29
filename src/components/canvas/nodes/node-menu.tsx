@@ -2,27 +2,26 @@
 
 import { useState } from "react";
 import { Menu } from "@base-ui/react/menu";
-import { Copy, Download, Ellipsis, FolderDown, PanelRightOpen, Trash2 } from "lucide-react";
-import type { ExportAction } from "./types";
+import { Copy, Download, Ellipsis, Maximize2, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const item =
   "corner-squircle flex cursor-pointer items-center gap-2 rounded-[14px] px-2 py-1.5 outline-none hover:bg-background-4";
 
-/** A card's … menu. Delete only shows when the card can be deleted. */
+/** A card's … menu. */
 export function NodeMenu({
-  id,
-  onOpen,
+  onFocus,
+  onCopy,
+  onDownload,
   onDelete,
-  onExport,
-  hasBranches = false,
 }: {
-  id: string;
-  onOpen?: (nodeId: string) => void;
-  onDelete?: (nodeId: string) => void;
-  onExport?: (nodeId: string, how: ExportAction) => void;
-  /** Offers downloading the node with everything under it. */
-  hasBranches?: boolean;
+  /** Shows the node full screen. */
+  onFocus?: () => void;
+  /** Copies it as markdown. */
+  onCopy?: () => void;
+  /** Downloads it as a markdown file. */
+  onDownload?: () => void;
+  onDelete?: () => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
 
@@ -42,32 +41,26 @@ export function NodeMenu({
           <Menu.Popup
             className="corner-squircle w-44 rounded-4xl bg-white p-1.5 text-body-sm text-fg-primary shadow-large outline-none"
           >
-            {onOpen && (
-              <Menu.Item className={item} onClick={() => onOpen(id)}>
-                <PanelRightOpen className="size-3" />
-                Open panel
+            {onFocus && (
+              <Menu.Item className={item} onClick={onFocus}>
+                <Maximize2 className="size-3" />
+                Focus
               </Menu.Item>
             )}
-            {onExport && (
-              <>
-                <Menu.Item className={item} onClick={() => onExport(id, "copy")}>
-                  <Copy className="size-3" />
-                  Copy as markdown
-                </Menu.Item>
-                <Menu.Item className={item} onClick={() => onExport(id, "download")}>
-                  <Download className="size-3" />
-                  Download
-                </Menu.Item>
-                {hasBranches && (
-                  <Menu.Item className={item} onClick={() => onExport(id, "branch")}>
-                    <FolderDown className="size-3" />
-                    Download with branches
-                  </Menu.Item>
-                )}
-              </>
+            {onCopy && (
+              <Menu.Item className={item} onClick={onCopy}>
+                <Copy className="size-3" />
+                Copy as markdown
+              </Menu.Item>
+            )}
+            {onDownload && (
+              <Menu.Item className={item} onClick={onDownload}>
+                <Download className="size-3" />
+                Download
+              </Menu.Item>
             )}
             {onDelete && (
-              <Menu.Item className={cn(item, "text-destructive")} onClick={() => onDelete(id)}>
+              <Menu.Item className={cn(item, "text-destructive")} onClick={onDelete}>
                 <Trash2 className="size-3" />
                 Delete node
               </Menu.Item>

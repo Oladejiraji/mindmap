@@ -1,56 +1,76 @@
 import { v } from "convex/values";
+import type { QueryCtx } from "./_generated/server";
+import type { Id } from "./_generated/dataModel";
+import { requireProject } from "./lib/access";
 import { userMutation, userQuery } from "./lib/functions";
-import { requireThread } from "./lib/auth";
-import { cleanSearch, readView } from "./lib/projectViews";
 
 /*
- * Where you last were in each project (canvas or chat view, the open
- * panel, a node's chat full screen), so a tab, Home or a link brings you back
- * there. Zoom and pan are kept in the browser instead.
+ * Where you last were in each project: the node in focus, or the canvas.
+ * A tab, Home or a link brings you back there. Zoom and pan are kept in
+ * the browser instead.
  */
 
-/** Saves the project URL's query as where you are now. */
+/** Saves the node in focus, or the canvas (`null`). */
 export const save = userMutation({
-  args: { threadId: v.id("threads"), search: v.string() },
+  args: { projectId: v.id("projects"), focus: v.union(v.id("nodes"), v.null()) },
   handler: async (ctx, args) => {
-    await requireThread(ctx, args.threadId);
-    const search = cleanSearch(args.search);
+    await requireProject(ctx, args.projectId);
+    const focus = args.focus ?? undefined;
+    if (focus) {
+      const node = await ctx.db.get(focus);
+      if (!node || node.projectId !== args.projectId) return null;
+    }
     const existing = await ctx.db
       .query("projectViews")
-      .withIndex("by_userId_and_threadId", (q) => q.eq("userId", ctx.userId).eq("threadId", args.threadId))
-      .first();
+      .withIndex("by_userId_and_projectId", (q) => q.eq("userId", ctx.userId).eq("projectId", args.projectId))
+      .unique();
     if (existing) {
-      if (existing.search !== search) await ctx.db.patch(existing._id, { search });
+      if (existing.focus !== focus) await ctx.db.patch(existing._id, { focus });
     } else {
-      await ctx.db.insert("projectViews", { userId: ctx.userId, threadId: args.threadId, search });
+      await ctx.db.insert("projectViews", { userId: ctx.userId, projectId: args.projectId, focus });
     }
     return null;
   },
 });
 
-/** Where you last were in one project ("" for the canvas). */
+/** The node you last had in focus in one project, or null for the canvas. */
 export const get = userQuery({
-  args: { threadId: v.id("threads") },
+  args: { projectId: v.id("projects") },
   handler: async (ctx, args) => {
-    await requireThread(ctx, args.threadId);
-    return await readView(ctx, ctx.userId, args.threadId);
+    await requireProject(ctx, args.projectId);
+    return await readFocus(ctx, ctx.userId, args.projectId);
   },
 });
 
-/** Where you last were in each of your projects, for Home's links. Projects without one are left out. */
+/** The node you last had in focus, per project, for Home's links. Projects on the canvas are left out. */
 export const mine = userQuery({
   args: {},
   handler: async (ctx) => {
-    const threads = await ctx.db
-      .query("threads")
-      .withIndex("by_userId", (q) => q.eq("userId", ctx.userId))
+    const projects = await ctx.db
+      .query("projects")
+      .withIndex("by_userId_and_updatedAt", (q) => q.eq("userId", ctx.userId))
       .order("desc")
       .take(100);
-    const views: Record<string, string> = {};
-    for (const thread of threads) {
-      const search = await readView(ctx, ctx.userId, thread._id);
-      if (search) views[thread._id] = search;
+    const views: Record<Id<"projects">, Id<"nodes">> = {};
+    for (const project of projects) {
+      const focus = await readFocus(ctx, ctx.userId, project._id);
+      if (focus) views[project._id] = focus;
     }
     return views;
   },
 });
+
+/** The saved focus, unless that node was deleted since. Callers check access. */
+export async function readFocus(
+  ctx: QueryCtx,
+  userId: string,
+  projectId: Id<"projects">,
+): Promise<Id<"nodes"> | null> {
+  const view = await ctx.db
+    .query("projectViews")
+    .withIndex("by_userId_and_projectId", (q) => q.eq("userId", userId).eq("projectId", projectId))
+    .unique();
+  if (!view?.focus) return null;
+  const node = await ctx.db.get(view.focus);
+  return node && node.deletedAt === undefined && node.projectId === projectId ? node._id : null;
+}

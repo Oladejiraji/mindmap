@@ -1,7 +1,7 @@
+import type { Id } from "@convex/dataModel";
 import { routes } from "@/lib/routes";
 
-/** Where a tab links: the project, back where you last were in it. */
-export function tabHref(tab: { thread: { _id: string }; search: string }) {
-  const path = routes.thread(tab.thread._id);
-  return tab.search ? `${path}?${tab.search}` : path;
+/** Where a tab links: the project, with the node you last had in focus. */
+export function tabHref(tab: { project: { _id: Id<"projects"> }; focus: Id<"nodes"> | null }) {
+  return tab.focus ? routes.focus(tab.project._id, tab.focus) : routes.project(tab.project._id);
 }

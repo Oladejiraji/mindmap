@@ -8,7 +8,7 @@ import { handleError } from "@/lib/handle-error";
 import { ChatInput, type ChatInputProps } from "./chat-input";
 
 /**
- * The composer for a node's chat: sends into the node, and turns into
+ * The composer for a node's thread: sends into the node, and turns into
  * Stop while its reply is written. Everything else is ChatInput's.
  */
 export function NodeComposer({
@@ -34,5 +34,8 @@ export function NodeComposer({
     stopReply({ nodeId }).catch((err) => handleError(err, "Couldn't stop the reply"));
   };
 
-  return <ChatInput onSend={send} busy={isStreaming} onStop={stop} {...inputProps} />;
+  return (
+    // One draft per node: switching nodes doesn't carry the text over.
+    <ChatInput key={nodeId} onSend={send} busy={isStreaming} onStop={stop} {...inputProps} />
+  );
 }

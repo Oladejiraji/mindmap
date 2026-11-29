@@ -2,19 +2,20 @@ import { v, ConvexError } from "convex/values";
 import { internalAction, internalQuery, type MutationCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
+import { requireNode } from "./lib/access";
 import { buildPromptContext, type PromptContext } from "./lib/context";
-import { maybeGenerateTitle, streamAssistantResponse } from "./lib/llm";
 import { llmMutation, userMutation } from "./lib/functions";
-import { requireNode } from "./lib/auth";
+import { maybeGenerateTitle, streamAssistantResponse } from "./lib/llm";
+import { countReply } from "./lib/replying";
 import { normalizeMessageContent, UNTITLED } from "./lib/validation";
 import { closeReply } from "./messages";
-import { countReply } from "./lib/replying";
 
 /*
- * Sending is a mutation that saves the user's message, creates the empty
- * reply, and schedules `respond` to write it. So the browser hears back
- * as soon as the message is saved, not when the reply ends, and a refused
- * send (not yours, a reply already running) saves nothing.
+ * A node's AI thread. Sending is a mutation that saves the user's message,
+ * creates the empty reply, and schedules `respond` to write it. So the
+ * browser hears back as soon as the message is saved, not when the reply
+ * ends, and a refused send (no access, a reply already running) saves
+ * nothing and spends no tokens.
  */
 
 /** Longer than an action can run (10 minutes), so a live reply is never cut off. */
@@ -24,19 +25,16 @@ const replyInProgress = () =>
   new ConvexError({ code: "REPLY_IN_PROGRESS", message: "Wait for the reply to finish, or stop it" });
 
 export const send = llmMutation({
-  args: {
-    nodeId: v.id("nodes"),
-    content: v.string(),
-  },
+  args: { nodeId: v.id("nodes"), content: v.string() },
   handler: async (ctx, args) => {
-    const node = await requireNode(ctx, args.nodeId);
+    const { node } = await requireNode(ctx, args.nodeId);
     const content = normalizeMessageContent(args.content);
-    const chatId = await getOrCreateChat(ctx, node._id);
+    const chatId = await getOrCreateChat(ctx, node);
     const last = await lastMessage(ctx, chatId);
     if (last?.isStreaming) throw replyInProgress();
 
     const index = (last?.index ?? -1) + 1;
-    await ctx.db.insert("messages", { chatId, role: "user", content, index });
+    await ctx.db.insert("messages", { projectId: node.projectId, chatId, role: "user", content, index });
     await startReply(ctx, chatId, node, index + 1, node.title === UNTITLED ? content : undefined);
     return null;
   },
@@ -46,8 +44,8 @@ export const send = llmMutation({
 export const retry = llmMutation({
   args: { nodeId: v.id("nodes") },
   handler: async (ctx, args) => {
-    const node = await requireNode(ctx, args.nodeId);
-    const chatId = await getOrCreateChat(ctx, node._id);
+    const { node } = await requireNode(ctx, args.nodeId);
+    const chatId = await getOrCreateChat(ctx, node);
     const last = await lastMessage(ctx, chatId);
     if (last?.isStreaming) throw replyInProgress();
     if (last?.role !== "assistant" || last.interrupted !== "failed") {
@@ -62,11 +60,11 @@ export const retry = llmMutation({
 export const stop = userMutation({
   args: { nodeId: v.id("nodes") },
   handler: async (ctx, args) => {
-    const node = await requireNode(ctx, args.nodeId);
+    const { node } = await requireNode(ctx, args.nodeId);
     const chat = await ctx.db
       .query("chats")
       .withIndex("by_nodeId", (q) => q.eq("nodeId", node._id))
-      .first();
+      .unique();
     const last = chat && (await lastMessage(ctx, chat._id));
     if (!last?.isStreaming) return null;
     await closeReply(ctx, last, { interrupted: "stopped" });
@@ -106,6 +104,7 @@ async function startReply(
   titleFrom?: string,
 ) {
   const messageId = await ctx.db.insert("messages", {
+    projectId: node.projectId,
     chatId,
     role: "assistant",
     content: "",
@@ -113,7 +112,8 @@ async function startReply(
     isStreaming: true,
   });
   await ctx.db.patch(chatId, { isStreaming: true });
-  await countReply(ctx, node.threadId, +1);
+  await countReply(ctx, node.projectId, +1);
+  await ctx.db.patch(node.projectId, { updatedAt: Date.now() });
   await ctx.scheduler.runAfter(0, internal.chat.respond, { nodeId: node._id, messageId, titleFrom });
   await ctx.scheduler.runAfter(REPLY_TIMEOUT_MS, internal.messages.expireReply, { messageId });
 }
@@ -126,11 +126,12 @@ async function lastMessage(ctx: MutationCtx, chatId: Id<"chats">) {
     .first();
 }
 
-async function getOrCreateChat(ctx: MutationCtx, nodeId: Id<"nodes">): Promise<Id<"chats">> {
+/** The node's thread. A chat node has one from the start; any other node gets one on its first message. */
+async function getOrCreateChat(ctx: MutationCtx, node: Doc<"nodes">): Promise<Id<"chats">> {
   const existing = await ctx.db
     .query("chats")
-    .withIndex("by_nodeId", (q) => q.eq("nodeId", nodeId))
-    .first();
+    .withIndex("by_nodeId", (q) => q.eq("nodeId", node._id))
+    .unique();
   if (existing) return existing._id;
-  return await ctx.db.insert("chats", { nodeId });
+  return await ctx.db.insert("chats", { projectId: node.projectId, nodeId: node._id });
 }

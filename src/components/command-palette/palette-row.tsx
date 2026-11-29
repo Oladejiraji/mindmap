@@ -5,7 +5,7 @@ import { ChevronRight } from "lucide-react";
 import type { PaletteItem } from "@/lib/commands/palette-items";
 import { findShortcut } from "@/lib/shortcuts";
 import { FolderPlusIcon } from "@/components/icons/folder-icons";
-import { LeafNodeIcon } from "@/components/icons/node-icons";
+import { NODE_META } from "@/components/nodes/meta";
 import { NodeTabIcon } from "@/components/icons/node-tab-icon";
 import { RenderIf } from "@/components/shared/render-if";
 import { ShortcutKeys } from "@/components/ui/shortcut-keys";
@@ -73,13 +73,15 @@ function describe(item: PaletteItem): { icon: ReactNode; title: string; detail?:
         aside: shortcut ? <ShortcutKeys shortcut={shortcut} /> : undefined,
       };
     }
-    case "node":
+    case "node": {
+      const Icon = NODE_META[item.node.type].icon;
       return {
-        icon: <LeafNodeIcon />,
+        icon: <Icon />,
         title: item.node.title,
         detail: item.node.snippet ?? undefined,
         aside: <span className="max-w-40 truncate text-caption-lg text-fg-tertiary">{item.node.project}</span>,
       };
+    }
     case "project":
       return { icon: <NodeTabIcon />, title: item.project.name || "Untitled" };
     case "start-chat":

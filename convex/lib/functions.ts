@@ -13,14 +13,16 @@ import { enforceLimit } from "./rateLimiter";
  * Rejects with `UNAUTHORIZED` if the caller has no session.
  * Exposes `ctx.userId: string`.
  *
- * Doc-level ownership (e.g. `requireNode`, `requireThread`) still has to be
- * called inline — those depend on args and can't be abstracted here.
+ * Access to a project's rows still has to be checked inline, through
+ * lib/access (`requireProject`, `requireNode`, …): it depends on args.
  *
  * @example
  * export const list = userQuery({
- *   args: {},
- *   handler: async (ctx) =>
- *     ctx.db.query("threads").withIndex("by_userId", q => q.eq("userId", ctx.userId)).collect(),
+ *   args: { projectId: v.id("projects") },
+ *   handler: async (ctx, args) => {
+ *     await requireProject(ctx, args.projectId);
+ *     return await liveNodes(ctx, args.projectId);
+ *   },
  * });
  */
 export const userQuery = customQuery(
@@ -38,15 +40,15 @@ export const userQuery = customQuery(
  * if they've exhausted the `standardWrite` bucket (120/min, burst 30 per user).
  * Exposes `ctx.userId: string`.
  *
- * Doc-level ownership (e.g. `requireNode`, `requireThread`) still has to be
- * called inline.
+ * Access to a project's rows still has to be checked inline, through
+ * lib/access.
  *
  * @example
  * export const rename = userMutation({
  *   args: { nodeId: v.id("nodes"), title: v.string() },
  *   handler: async (ctx, args) => {
  *     await requireNode(ctx, args.nodeId);
- *     await ctx.db.patch(args.nodeId, { title: args.title });
+ *     await ctx.db.patch(args.nodeId, { title: normalizeTitle(args.title) });
  *   },
  * });
  */
@@ -67,17 +69,8 @@ export const userMutation = customMutation(
  * the `llmRequestDaily` ceiling (300/day). Exposes `ctx.userId: string`.
  *
  * The model call itself runs in a scheduled internal action. Because this
- * is a mutation, a refused request (ownership, a reply already running)
+ * is a mutation, a refused request (no access, a reply already running)
  * rolls back and spends no tokens.
- *
- * @example
- * export const send = llmMutation({
- *   args: { nodeId: v.id("nodes"), content: v.string() },
- *   handler: async (ctx, args) => {
- *     await requireNode(ctx, args.nodeId);
- *     // ...save the message, schedule internal.chat.respond...
- *   },
- * });
  */
 export const llmMutation = customMutation(
   mutation,

@@ -89,12 +89,12 @@ const surfaceBetween = (from: HTMLElement, to: HTMLElement) => ({
 const DRAW_TIMEOUT = 500;
 
 /** Resolves once the project's page has drawn (or after DRAW_TIMEOUT). Right away without a project. */
-function whenDrawn(threadId: string | undefined) {
+function whenDrawn(projectId: string | undefined) {
   return new Promise<void>((resolve) => {
-    if (!threadId) return resolve();
+    if (!projectId) return resolve();
     const until = performance.now() + DRAW_TIMEOUT;
     const check = () => {
-      const drawn = document.querySelector(`[data-page-card] [data-ready-thread="${CSS.escape(threadId)}"]`);
+      const drawn = document.querySelector(`[data-page-card] [data-ready-project="${CSS.escape(projectId)}"]`);
       if (drawn || performance.now() > until) resolve();
       else requestAnimationFrame(check);
     };
@@ -144,10 +144,10 @@ export function TabSwitcher({
 
   /**
    * Grows the surface from a tapped card into the page, then closes once
-   * the project (`threadId`) has drawn, so the switcher fades straight onto
+   * the project (`projectId`) has drawn, so the switcher fades straight onto
    * it. The tap's link navigates meanwhile.
    */
-  const growFrom = (card: HTMLElement, threadId?: string) => {
+  const growFrom = (card: HTMLElement, projectId?: string) => {
     const page = pageCard();
     const surface = surfaceRef.current;
     if (reduceMotion || !page || !surface) return close();
@@ -172,7 +172,7 @@ export function TabSwitcher({
         { duration: SURFACE_DURATION, ease: SURFACE_EASE },
       );
     }
-    void grow.then(() => whenDrawn(threadId)).then(close);
+    void grow.then(() => whenDrawn(projectId)).then(close);
   };
 
   return (
@@ -200,19 +200,19 @@ export function TabSwitcher({
           <div ref={contentRef} className="h-full scroll-py-1 overflow-y-auto px-3 pt-1 pb-[max(12px,env(safe-area-inset-bottom))]">
             <ul className="grid grid-cols-2 gap-3">
               {tabs.map((tab) => (
-                <li key={tab.thread._id}>
+                <li key={tab.project._id}>
                   <TabCard
                     href={tabHref(tab)}
-                    preview={<TabMiniMap threadId={tab.thread._id} />}
-                    title={tab.thread.name || "Untitled"}
-                    meta={formatRelativeTime(tab.thread.updatedAt ?? tab.thread._creationTime)}
-                    active={tab.thread._id === activeId}
+                    preview={<TabMiniMap projectId={tab.project._id} />}
+                    title={tab.project.name || "Untitled"}
+                    meta={formatRelativeTime(tab.project.updatedAt ?? tab.project._creationTime)}
+                    active={tab.project._id === activeId}
                     pinned={tab.pinned}
-                    replying={(tab.thread.replying ?? 0) > 0}
-                    unread={unread.has(tab.thread._id)}
+                    replying={(tab.project.replying ?? 0) > 0}
+                    unread={unread.has(tab.project._id)}
                     onOpen={(card) => {
-                      onNavigate(routes.thread(tab.thread._id));
-                      growFrom(card, tab.thread._id);
+                      onNavigate(routes.project(tab.project._id));
+                      growFrom(card, tab.project._id);
                     }}
                     onClose={tab.pinned ? undefined : () => onClose(tab)}
                     onRename={(name) => onRename(tab, name)}
@@ -257,7 +257,7 @@ export function TabSwitcher({
                 </h2>
                 <ul>
                   {closed.map((tab) => (
-                    <li key={tab.thread._id}>
+                    <li key={tab.project._id}>
                       <button
                         onClick={() => {
                           close();
@@ -266,7 +266,7 @@ export function TabSwitcher({
                         className="flex h-10 w-full cursor-pointer items-center gap-2 rounded-xl px-1 text-left text-body-sm text-fg-secondary outline-none active:bg-transparent-hover focus-visible:ring-3 focus-visible:ring-ring/50"
                       >
                         <NodeTabIcon className="size-4 shrink-0 text-fg-tertiary" />
-                        <span className="min-w-0 flex-1 truncate">{tab.thread.name || "Untitled"}</span>
+                        <span className="min-w-0 flex-1 truncate">{tab.project.name || "Untitled"}</span>
                       </button>
                     </li>
                   ))}

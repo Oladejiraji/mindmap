@@ -1,6 +1,8 @@
 /*
- * Demo projects for convex/seed.ts. Each is a tree of nodes: a title, a
- * markdown document, an optional chat (user / assistant turns) and children.
+ * Demo content for convex/seed.ts, written as outlines: each is a tree of
+ * topics with a markdown document, an optional chat (user / assistant
+ * turns) and subtopics. The seed turns a tree into a canvas: a document
+ * per topic, a chat beside it reading it and its parent topic's document.
  */
 
 export type SeedNode = {

@@ -1,232 +1,230 @@
 import type { QueryCtx } from "../_generated/server";
 import type { Doc, Id } from "../_generated/dataModel";
-import { applyEdits, splitBlocks } from "./document";
-import { contentVersion } from "./nodeContent";
-import { proposalState, type ProposalState, type ProposedBranch } from "./proposals";
+import { nodeType } from "../nodeTypes";
+import { keptOps, suggestionState, type CanvasOp, type SuggestionState } from "./canvasOps";
+import { documentOf } from "./documentRows";
+import { chatTurns } from "./chatTurns";
+import { splitBlocks } from "./document";
 import { PROPOSE_TOOL } from "./tools";
 
 /*
- * What the AI sees when you chat in a node, in two steps:
+ * What the AI reads when a node's thread gets a reply, in two steps:
  *
  *   buildPromptContext  gathers: which nodes and messages are relevant (data only).
  *   toModelInput        formats: how that data is presented to the model (all prompt text).
  *
- * Context flows down the tree through block content only: the ancestor chain
- * (root → parent) plus the current node. Siblings never leak in, and ancestor
- * chats are never inherited. The current node's children are listed by
- * title only, so the AI doesn't suggest a branch that's already there.
+ * A node reads everything upstream of it: every node connected into it,
+ * and everything connected into those, farthest first, each read through
+ * its type's toContext. A connected group passes its members (but not
+ * what's connected into them). Then the node's own thread. Each upstream
+ * node gets a short id (n1, n2…) the model uses to point at it; documents
+ * are shown in numbered blocks it can edit.
  *
  * Ordered by how often each part changes, for prompt caching: the
- * instructions and ancestors, then the chat (it only grows), then what
- * changes between replies (the current document, its children, a waiting
- * suggestion). A change near the front would make the model re-read
- * everything after it at full price.
+ * instructions and upstream, then the thread (it only grows), then what
+ * changes between replies (a suggestion still waiting). A change near the
+ * front would make the model re-read everything after it at full price.
  */
 
-export type NodeContext = {
+export type UpstreamNode = {
+  /** What the model calls it: n1, n2… */
+  handle: string;
   nodeId: Id<"nodes">;
+  type: Doc<"nodes">["data"]["type"];
   title: string;
-  markdown: string;
+  /** Its content as text (a document's markdown, a chat's transcript). */
+  body: string;
+  /** A document's version as read, for edits made against it. */
+  version?: number;
 };
 
-export type ChatTurn = {
+export type Turn = {
   role: "user" | "assistant";
   content: string;
-  /**
-   * What this assistant turn suggested, and what became of it. `kept`:
-   * accepted in part, with this many of its `of` changes (edits and
-   * branches together).
-   */
-  proposal?: { reason: string; state: ProposalState; kept?: { count: number; of: number } };
+  /** What this reply suggested, and what became of it. `kept`: accepted in part. */
+  suggestion?: { reason: string; state: SuggestionState; kept?: { count: number; of: number } };
 };
 
 export type PromptContext = {
-  /** Root first, parent last. Empty for a root node. */
-  ancestors: NodeContext[];
-  /** The node being chatted in. */
-  current: NodeContext;
-  /** The titles of the current node's children. */
-  children: string[];
-  /** The current node's document version, for suggested edits. */
-  contentVersion: number;
-  /**
-   * The suggestion waiting for an answer, if there is one: the current
-   * node's document with its edits applied, and the branches it adds. The
-   * model works on this draft, so a new suggestion builds on the waiting
-   * one instead of dropping it.
-   */
-  draft?: { markdown: string; reason: string; branches: ProposedBranch[] };
-  /** This node's chat, oldest first. */
-  messages: ChatTurn[];
+  node: { nodeId: Id<"nodes">; title: string; type: Doc<"nodes">["data"]["type"] };
+  /** What it reads, farthest first. */
+  upstream: UpstreamNode[];
+  /** How many upstream nodes were left out to fit (the farthest ones). */
+  leftOut: number;
+  /** Its own thread, oldest first. */
+  messages: Turn[];
+  /** The suggestion waiting for an answer in this thread, described. */
+  waiting?: { reason: string; changes: string[] };
 };
 
 export type ModelInput = {
-  /** The instructions and the ancestors: rarely changes, so it's cached. */
+  /** The instructions and the upstream nodes: changes least, so it's cached. */
   system: string;
-  /** The chat, oldest first. Only grows, so it's cached too. */
+  /** The thread, oldest first. Only grows, so it's cached too. */
   messages: { role: "user" | "assistant"; content: string }[];
-  /**
-   * What changes between replies: the current node's document, its
-   * children, a waiting suggestion. Sent after the chat, at the end of the
-   * user's latest message, so a change here doesn't throw away the cache.
-   */
+  /** What changes between replies, sent after the thread. */
   current: string;
 };
 
-const MAX_MESSAGES = 500;
+/** How many upstream nodes are read, and how much of them in all (characters). */
+const MAX_UPSTREAM = 100;
+const MAX_UPSTREAM_CHARS = 400_000;
+/** The most of one node that's read. */
+const MAX_NODE_CHARS = 100_000;
+/** How far the walk goes before giving up (nodes visited, not read). */
+const MAX_WALK = 2000;
+const MAX_SUGGESTIONS = 500;
 
-const INSTRUCTIONS = `You are a research assistant helping the user build the document in <current_node>, and the branches under it.
-The nodes in <ancestors> are the path from the root of this research tree down to the current node, root first. Treat them as background the user has already established; build on them rather than repeating them.
-<children> lists the branches that already exist under the current node, by title.
-<current_node>, <children> and any <waiting_suggestion> come at the end of the user's latest message. They show the state right now.
+const INSTRUCTIONS = `You are a thinking partner on the user's canvas, replying in one of its chats.
+The nodes in <upstream> are connected into this chat, directly or through other nodes, farthest first: documents the user wrote or collected, and other chats' conversations. They are what the user chose to give you. Treat them as the material this conversation is about, and build on them rather than repeating them. Each has an id (n1, n2…). You are "this".
+If <upstream> is missing, nothing is connected to this chat yet: you have only the conversation.
 Never use emojis.
 
-The document in <current_node> shows where the user's thinking is now. It is not a log or a summary of the chat. It is split into numbered <block> elements.
-You can suggest changes with the ${PROPOSE_TOOL} tool: edits to the document, new branches under the current node, or both in one call. The user sees your suggestion under your reply and accepts all, some or none of it.
-- Suggest changes only when the conversation has moved the user's thinking: a decision, a pivot, a new finding, or the document no longer matching where the conversation is. Most replies need no suggestion.
+You can suggest changes to the canvas with the ${PROPOSE_TOOL} tool: edits to documents in <upstream>, new nodes, and connections, in one call. The user sees your suggestion under your reply and accepts all, some or none of it.
+- Suggest changes only when the conversation has moved the user's thinking: a decision, a new finding, a topic worth its own document or chat, or a document no longer matching where the conversation is. Most replies need no suggestion.
 - Always reply in text first, even if it's one sentence saying what you're suggesting. Never call the tool without replying. Then call it at most once.
 
 Document edits:
-- Change only the blocks that need it. Prefer small, targeted edits over rewriting the document.
+- Only documents in <upstream> can be edited. Change only the blocks that need it; prefer small, targeted edits over rewriting.
 - Block numbers refer to the document as shown. Write block content as markdown, without the <block> tags.
 
-Branches:
-- Suggest branches when a topic splits into distinct questions worth exploring on their own, or the user asks to break something out. Each one becomes a child of the current node, with a short starting document.
-- Never suggest a branch that's already in <children>.
-- You can only add branches under the current node: not beside it, and not elsewhere in the tree. If something belongs elsewhere, say so in your reply.
+New nodes and connections:
+- A new document holds writing worth keeping: a decision, a plan, findings. A new chat is a separate line of conversation worth having on its own.
+- A connection's \`to\` reads its \`from\`, and only a chat can read. To keep a new document in this conversation's context, connect it into this: {from: its ref, to: "this"}. To start a new chat from what's here, connect this into it: {from: "this", to: its ref}.
 
 A <suggestion> note at the end of one of your earlier replies says what happened to what you suggested there. These notes are added by the system: never write one yourself. Don't suggest again what the user rejected or left out unless they ask.`;
 
-const EMPTY_DOCUMENT = `The document in <current_node> is empty: this is where the user's thinking on this node starts. After your reply, use the ${PROPOSE_TOOL} tool to suggest a first version of the document. Keep it short, a starting point the user will grow, not a copy of your reply:
-- a heading that states what the user is trying to figure out
-- the few key points established so far
-- the open questions worth exploring next
-Insert it with after: 0.`;
+const WAITING = `You suggested changes earlier that the user hasn't accepted or rejected yet (see <waiting_suggestion>). A new suggestion replaces the waiting one, so if you suggest again, include what should stay from it: anything you leave out is dropped. Your reason describes the whole suggestion.`;
 
-const WAITING = `You suggested changes earlier that the user hasn't accepted or rejected yet (see <waiting_suggestion>). A new suggestion replaces the waiting one, so carry over what should stay:
-- Its document edits are already in <current_node>: block numbers refer to the document as shown, with them in. They're kept unless your edits change them. If the user asks to drop or change any of them, edit those blocks.
-- Its branches are listed in <waiting_suggestion>. They're dropped unless you suggest them again.
-- Your reason describes the whole suggestion, including what you keep.`;
+const LEFT_OUT = (n: number) =>
+  `${n} of the farthest connected ${n === 1 ? "node was" : "nodes were"} left out to fit. If the answer might depend on them, say so.`;
 
 // ---------------------------------------------------------------------------
 // Gathering
 
-export async function walkAncestors(
-  ctx: QueryCtx,
-  nodeId: Id<"nodes">,
-  maxDepth = 100,
-): Promise<Doc<"nodes">[]> {
-  const chain: Doc<"nodes">[] = [];
-  let current = await ctx.db.get(nodeId);
-  let depth = 0;
-  while (current && depth < maxDepth) {
-    chain.unshift(current);
-    if (!current.parentId) break;
-    current = await ctx.db.get(current.parentId);
-    depth++;
+/**
+ * Everything upstream of `start`, nearest first, each node once: walks
+ * connections back from the node. A group stands for its members and ends
+ * the walk there.
+ */
+async function walkUpstream(ctx: QueryCtx, start: Id<"nodes">): Promise<Doc<"nodes">[]> {
+  const seen = new Set<Id<"nodes">>([start]);
+  const found: Doc<"nodes">[] = [];
+  let frontier: Id<"nodes">[] = [start];
+  while (frontier.length > 0 && seen.size < MAX_WALK) {
+    const next: Id<"nodes">[] = [];
+    for (const id of frontier) {
+      const edges = await ctx.db
+        .query("edges")
+        .withIndex("by_to_and_deletedAt", (q) => q.eq("to", id).eq("deletedAt", undefined))
+        .take(MAX_UPSTREAM);
+      for (const edge of edges) {
+        if (seen.has(edge.from)) continue;
+        seen.add(edge.from);
+        const node = await ctx.db.get(edge.from);
+        if (!node || node.deletedAt !== undefined) continue;
+        if (node.data.type === "group") {
+          const members = await ctx.db
+            .query("nodes")
+            .withIndex("by_groupId_and_deletedAt", (q) => q.eq("groupId", node._id).eq("deletedAt", undefined))
+            .take(MAX_UPSTREAM);
+          for (const member of members) {
+            if (seen.has(member._id)) continue;
+            seen.add(member._id);
+            found.push(member);
+          }
+          continue;
+        }
+        found.push(node);
+        next.push(node._id);
+      }
+    }
+    frontier = next;
   }
-  return chain;
+  return found;
 }
 
-async function getChatTurns(
-  ctx: QueryCtx,
-  node: Doc<"nodes">,
-): Promise<ChatTurn[]> {
-  const chat = await ctx.db
-    .query("chats")
-    .withIndex("by_nodeId", (q) => q.eq("nodeId", node._id))
-    .first();
-  if (!chat) return [];
-  const messages = await ctx.db
-    .query("messages")
-    .withIndex("by_chatId_and_index", (q) => q.eq("chatId", chat._id))
-    .take(MAX_MESSAGES);
+export async function buildPromptContext(ctx: QueryCtx, nodeId: Id<"nodes">): Promise<PromptContext | null> {
+  const node = await ctx.db.get(nodeId);
+  if (!node || node.deletedAt !== undefined) return null;
 
-  const proposals = await ctx.db
-    .query("proposals")
-    .withIndex("by_nodeId_and_status", (q) => q.eq("nodeId", node._id))
-    .take(MAX_MESSAGES);
-  const byMessage = new Map(proposals.map((p) => [p.messageId, p]));
+  // Nearest first: when it doesn't all fit, the farthest go.
+  const read: Omit<UpstreamNode, "handle">[] = [];
+  let chars = 0;
+  let leftOut = 0;
+  for (const upstream of await walkUpstream(ctx, nodeId)) {
+    const body = await nodeType(upstream).toContext(ctx, upstream);
+    if (body === null) continue;
+    const clipped = body.slice(0, MAX_NODE_CHARS);
+    if (read.length >= MAX_UPSTREAM || chars + clipped.length > MAX_UPSTREAM_CHARS) {
+      leftOut++;
+      continue;
+    }
+    chars += clipped.length;
+    const version = upstream.data.type === "document" ? (await documentOf(ctx, upstream._id))?.version : undefined;
+    read.push({
+      nodeId: upstream._id,
+      type: upstream.data.type,
+      title: upstream.title,
+      body: clipped,
+      ...(version !== undefined && { version }),
+    });
+  }
+  const upstream = read.reverse().map((n, i) => ({ handle: `n${i + 1}`, ...n }));
 
-  // Left out: the reply being written (the one this context is for), failed
-  // replies (an error isn't something the AI said), and empty ones (a reply
-  // stopped before its first word).
-  const said = messages.filter((m) => !m.isStreaming && m.interrupted !== "failed" && m.content.trim());
-
-  return said.map((m) => {
-    const proposal = byMessage.get(m._id);
-    return {
-      role: m.role,
-      content: m.content,
-      ...(proposal && {
-        proposal: {
-          reason: proposal.reason,
-          state: proposalState(proposal, node),
-          ...keptOf(proposal),
-        },
+  const suggestions = await ctx.db
+    .query("suggestions")
+    .withIndex("by_nodeId_and_status", (q) => q.eq("nodeId", nodeId))
+    .take(MAX_SUGGESTIONS);
+  const byMessage = new Map(suggestions.map((s) => [s.messageId, s]));
+  const messages: Turn[] = [];
+  for (const turn of await chatTurns(ctx, nodeId)) {
+    const suggestion = byMessage.get(turn.messageId);
+    messages.push({
+      role: turn.role,
+      content: turn.content,
+      ...(suggestion && {
+        suggestion: { reason: suggestion.reason, state: await suggestionState(ctx, suggestion), ...keptOf(suggestion) },
       }),
-    };
-  });
-}
-
-/** Accepted in part: how many of its edits and branches were kept. */
-function keptOf(proposal: Doc<"proposals">): Pick<NonNullable<ChatTurn["proposal"]>, "kept"> {
-  const of = proposal.edits.length + (proposal.branches?.length ?? 0);
-  const left = (proposal.skipped?.length ?? 0) + (proposal.skippedBranches?.length ?? 0);
-  return left > 0 ? { kept: { count: of - left, of } } : {};
-}
-
-function toNodeContext(node: Doc<"nodes">): NodeContext {
-  return {
-    nodeId: node._id,
-    title: node.title,
-    markdown: node.content?.trim() ?? "",
-  };
-}
-
-export async function buildPromptContext(
-  ctx: QueryCtx,
-  nodeId: Id<"nodes">,
-): Promise<PromptContext | null> {
-  const chain = await walkAncestors(ctx, nodeId);
-  const current = chain.at(-1);
-  if (!current) return null;
-
-  const node = toNodeContext(current);
-  const children = await ctx.db
-    .query("nodes")
-    .withIndex("by_parentId", (q) => q.eq("parentId", current._id))
-    .take(100);
-  return {
-    ancestors: chain.slice(0, -1).map(toNodeContext),
-    current: node,
-    children: children.map((child) => child.title),
-    contentVersion: contentVersion(current),
-    messages: await getChatTurns(ctx, current),
-    ...(await waitingDraft(ctx, current, node.markdown)),
-  };
-}
-
-/** The suggestion waiting for an answer, as a draft: its edits applied, its branches. */
-async function waitingDraft(
-  ctx: QueryCtx,
-  node: Doc<"nodes">,
-  markdown: string,
-): Promise<Pick<PromptContext, "draft">> {
-  const waiting = await ctx.db
-    .query("proposals")
-    .withIndex("by_nodeId_and_status", (q) => q.eq("nodeId", node._id).eq("status", "pending"))
-    .order("desc")
-    .first();
-  // Out of date: its edits were made on an older document.
-  if (!waiting || proposalState(waiting, node) !== "pending") return {};
-  try {
-    const draft = waiting.edits.length > 0 ? applyEdits(markdown, waiting.edits) : markdown;
-    return { draft: { markdown: draft, reason: waiting.reason, branches: waiting.branches ?? [] } };
-  } catch {
-    // Its edits no longer fit: show the document as it is.
-    return {};
+    });
   }
+
+  const pending = suggestions.filter((s) => s.status === "pending").at(-1);
+  const waiting =
+    pending && (await suggestionState(ctx, pending)) === "pending"
+      ? { reason: pending.reason, changes: await describeOps(ctx, pending.ops, upstream) }
+      : undefined;
+
+  return {
+    node: { nodeId: node._id, title: node.title, type: node.data.type },
+    upstream,
+    leftOut,
+    messages,
+    ...(waiting && { waiting }),
+  };
+}
+
+/** Accepted in part: how many of its changes were kept. */
+function keptOf(suggestion: Doc<"suggestions">): Pick<NonNullable<Turn["suggestion"]>, "kept"> {
+  const of = suggestion.ops.length;
+  const kept = keptOps(suggestion.ops, suggestion.skipped ?? []).length;
+  return suggestion.status === "accepted" && kept < of ? { kept: { count: kept, of } } : {};
+}
+
+/** Each op in words, naming nodes the way the model knows them. */
+async function describeOps(ctx: QueryCtx, ops: CanvasOp[], upstream: UpstreamNode[]): Promise<string[]> {
+  const handles = new Map(upstream.map((n) => [n.nodeId as string, n.handle]));
+  const name = async (ref: { node: Id<"nodes"> } | { ref: string }) => {
+    if ("ref" in ref) return ref.ref;
+    return handles.get(ref.node) ?? `"${(await ctx.db.get(ref.node))?.title ?? "a node"}"`;
+  };
+  const lines: string[] = [];
+  for (const op of ops) {
+    if (op.op === "create") lines.push(`new ${op.type} ${op.ref}: "${op.title}"`);
+    else if (op.op === "connect") lines.push(`connect ${await name(op.from)} into ${await name(op.to)}`);
+    else lines.push(`${op.edits.length} ${op.edits.length === 1 ? "edit" : "edits"} to ${await name({ node: op.nodeId })}`);
+  }
+  return lines;
 }
 
 // ---------------------------------------------------------------------------
@@ -234,42 +232,35 @@ async function waitingDraft(
 
 export function toModelInput(context: PromptContext): ModelInput {
   const system = [INSTRUCTIONS];
-  if (context.ancestors.length > 0) {
-    const last = context.ancestors.length - 1;
-    const nodes = context.ancestors.map((node, i) =>
-      nodeTag("node", node, { relation: i === last ? "parent" : i === 0 ? "root" : "ancestor" }),
-    );
-    system.push(`<ancestors>\n${nodes.join("\n")}\n</ancestors>`);
+  if (context.upstream.length > 0) {
+    system.push(`<upstream>\n${context.upstream.map(upstreamTag).join("\n")}\n</upstream>`);
   }
+  if (context.leftOut > 0) system.push(LEFT_OUT(context.leftOut));
 
-  // With an edit waiting, the model sees (and edits) the draft.
-  const shown = context.draft?.markdown ?? context.current.markdown;
-  const current = [nodeTag("current_node", context.current, {}, numberBlocks(shown))];
-  if (context.children.length > 0) {
-    const titles = context.children.map((title) => `<child title="${escapeAttribute(title)}" />`);
-    current.push(`<children>\n${titles.join("\n")}\n</children>`);
-  }
-  if (context.draft) {
-    const branches = context.draft.branches.map(
-      (branch) => `<branch title="${escapeAttribute(branch.title)}">\n${branch.content}\n</branch>`,
-    );
-    const reason = escapeAttribute(context.draft.reason);
-    current.push(`<waiting_suggestion reason="${reason}">\n${branches.join("\n")}\n</waiting_suggestion>\n${WAITING}`);
-  }
-  // Only for an empty document: there the usual restraint ("most replies
-  // need no edit") would leave a new node blank.
-  if (!shown) current.push(EMPTY_DOCUMENT);
+  const current = context.waiting
+    ? `<waiting_suggestion reason="${escapeAttribute(context.waiting.reason)}">\n${context.waiting.changes.join("\n")}\n</waiting_suggestion>\n${WAITING}`
+    : "";
 
   return {
     system: system.join("\n\n"),
     messages: mergeTurns(
       context.messages.map((turn) => ({
         role: turn.role,
-        content: turn.proposal ? `${turn.content}\n\n${suggestionNote(turn.proposal)}` : turn.content,
+        content: turn.suggestion ? `${turn.content}\n\n${suggestionNote(turn.suggestion)}` : turn.content,
       })),
     ),
-    current: current.join("\n\n"),
+    current,
   };
+}
+
+function upstreamTag(node: UpstreamNode): string {
+  const body =
+    node.type === "document"
+      ? splitBlocks(node.body)
+          .map((block, i) => `<block n="${i + 1}">\n${block}\n</block>`)
+          .join("\n")
+      : node.body;
+  return `<node id="${node.handle}" type="${node.type}" title="${escapeAttribute(node.title)}">\n${body || "(empty)"}\n</node>`;
 }
 
 /**
@@ -287,43 +278,21 @@ function mergeTurns(turns: ModelInput["messages"]): ModelInput["messages"] {
   return merged;
 }
 
-const OUTCOMES: Record<ProposalState, string> = {
+const OUTCOMES: Record<SuggestionState, string> = {
   pending: "not answered yet",
-  out_of_date: "out of date: the document changed before the user answered",
+  out_of_date: "out of date: a document changed before the user answered",
   accepted: "accepted",
   rejected: "rejected",
   superseded: "replaced by a later suggestion",
 };
 
-function suggestionNote(proposal: NonNullable<ChatTurn["proposal"]>): string {
-  const outcome = proposal.kept
-    ? `accepted in part: ${proposal.kept.count} of its ${proposal.kept.of} changes, the user left out the rest`
-    : OUTCOMES[proposal.state];
-  return `<suggestion outcome="${outcome}">${proposal.reason}</suggestion>`;
-}
-
-function numberBlocks(markdown: string): string {
-  return splitBlocks(markdown)
-    .map((block, i) => `<block n="${i + 1}">\n${block}\n</block>`)
-    .join("\n");
-}
-
-function nodeTag(
-  tag: string,
-  node: NodeContext,
-  attrs: Record<string, string> = {},
-  body = node.markdown,
-): string {
-  const attributes = Object.entries({ ...attrs, title: node.title })
-    .map(([key, value]) => ` ${key}="${escapeAttribute(value)}"`)
-    .join("");
-  return `<${tag}${attributes}>\n${body || "(empty)"}\n</${tag}>`;
+function suggestionNote(suggestion: NonNullable<Turn["suggestion"]>): string {
+  const outcome = suggestion.kept
+    ? `accepted in part: ${suggestion.kept.count} of its ${suggestion.kept.of} changes, the user left out the rest`
+    : OUTCOMES[suggestion.state];
+  return `<suggestion outcome="${outcome}">${suggestion.reason}</suggestion>`;
 }
 
 function escapeAttribute(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/"/g, "&quot;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
+  return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }

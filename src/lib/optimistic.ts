@@ -9,20 +9,20 @@ import type { OptimisticLocalStore } from "convex/browser";
  */
 
 /** Shows a project's new name everywhere right away. */
-export function renameThreadOptimistic(
+export function renameProjectOptimistic(
   localStore: OptimisticLocalStore,
-  args: { threadId: Id<"threads">; name: string },
+  args: { projectId: Id<"projects">; name: string },
 ) {
-  const thread = localStore.getQuery(api.threads.get, { threadId: args.threadId }) as Doc<"threads"> | null | undefined;
-  if (thread) {
-    localStore.setQuery(api.threads.get, { threadId: args.threadId }, { ...thread, name: args.name });
+  const project = localStore.getQuery(api.projects.get, { projectId: args.projectId }) as Doc<"projects"> | null | undefined;
+  if (project) {
+    localStore.setQuery(api.projects.get, { projectId: args.projectId }, { ...project, name: args.name });
   }
-  const threads = localStore.getQuery(api.threads.list, {}) as Doc<"threads">[] | undefined;
-  if (threads) {
+  const projects = localStore.getQuery(api.projects.list, {}) as Doc<"projects">[] | undefined;
+  if (projects) {
     localStore.setQuery(
-      api.threads.list,
+      api.projects.list,
       {},
-      threads.map((t) => (t._id === args.threadId ? { ...t, name: args.name } : t)),
+      projects.map((t) => (t._id === args.projectId ? { ...t, name: args.name } : t)),
     );
   }
   const tabs = localStore.getQuery(api.tabs.list, {});
@@ -30,23 +30,23 @@ export function renameThreadOptimistic(
     localStore.setQuery(
       api.tabs.list,
       {},
-      tabs.map((t) => (t.thread._id === args.threadId ? { ...t, thread: { ...t.thread, name: args.name } } : t)),
+      tabs.map((t) => (t.project._id === args.projectId ? { ...t, project: { ...t.project, name: args.name } } : t)),
     );
   }
 }
 
 /** Takes the tab out of the strip right away. */
-export function closeTabOptimistic(localStore: OptimisticLocalStore, args: { threadId: Id<"threads"> }) {
+export function closeTabOptimistic(localStore: OptimisticLocalStore, args: { projectId: Id<"projects"> }) {
   const open = localStore.getQuery(api.tabs.list, {});
-  if (open) localStore.setQuery(api.tabs.list, {}, open.filter((t) => t.thread._id !== args.threadId));
+  if (open) localStore.setQuery(api.tabs.list, {}, open.filter((t) => t.project._id !== args.projectId));
 }
 
 /** Same ordering as the server: listed tabs first, the rest after in their old order. */
-export function reorderTabsOptimistic(localStore: OptimisticLocalStore, args: { threadIds: Id<"threads">[] }) {
+export function reorderTabsOptimistic(localStore: OptimisticLocalStore, args: { projectIds: Id<"projects">[] }) {
   const open = localStore.getQuery(api.tabs.list, {});
   if (!open) return;
-  const rank = new Map(args.threadIds.map((id, i) => [id as string, i]));
-  const at = (t: (typeof open)[number], i: number) => rank.get(t.thread._id) ?? args.threadIds.length + i;
+  const rank = new Map(args.projectIds.map((id, i) => [id as string, i]));
+  const at = (t: (typeof open)[number], i: number) => rank.get(t.project._id) ?? args.projectIds.length + i;
   localStore.setQuery(
     api.tabs.list,
     {},
@@ -58,9 +58,9 @@ export function reorderTabsOptimistic(localStore: OptimisticLocalStore, args: { 
 }
 
 /** Same as the server: the tab lands between the other pinned tabs and the rest. */
-export function togglePinOptimistic(localStore: OptimisticLocalStore, args: { threadId: Id<"threads"> }) {
+export function togglePinOptimistic(localStore: OptimisticLocalStore, args: { projectId: Id<"projects"> }) {
   const open = localStore.getQuery(api.tabs.list, {});
-  const tab = open?.find((t) => t.thread._id === args.threadId);
+  const tab = open?.find((t) => t.project._id === args.projectId);
   if (!open || !tab) return;
   const others = open.filter((t) => t !== tab);
   localStore.setQuery(api.tabs.list, {}, [

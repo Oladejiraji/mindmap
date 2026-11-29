@@ -47,10 +47,18 @@ const SCROLLBAR_WIDTH = 16;
 
 const prefersReducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+/** How far messages fade out at the top and bottom edges. */
+const FADES = {
+  default: "mask-[linear-gradient(to_bottom,transparent,black_24px,black_calc(100%-32px),transparent)]",
+  // For a small chat (a card on the canvas), where 24px is a lot of the height.
+  compact: "mask-[linear-gradient(to_bottom,transparent,black_8px,black_calc(100%-12px),transparent)]",
+} as const;
+
 export function ChatScroller({
   conversationKey,
   turnKey,
   footer,
+  fade = "default",
   children,
 }: {
   /** The conversation shown (a node). Changing it jumps straight to its end. */
@@ -59,6 +67,8 @@ export function ChatScroller({
   turnKey: string | undefined;
   /** Under the conversation: usually the composer. */
   footer: ReactNode;
+  /** How much messages fade at the edges: less in a small chat. */
+  fade?: keyof typeof FADES;
   children: ReactNode;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -200,7 +210,7 @@ export function ChatScroller({
           // A size container: the current turn's height is set from it (cqh).
           "min-h-0 flex-1 overflow-y-auto overscroll-contain @container-[size]",
           // Messages fade out at the edges instead of meeting a hard line.
-          "mask-[linear-gradient(to_bottom,transparent,black_24px,black_calc(100%-32px),transparent)]",
+          FADES[fade],
         )}
       >
         <div ref={contentRef} className="flex min-h-full flex-col">

@@ -1,46 +1,82 @@
 import { v } from "convex/values";
-import { ConvexError } from "convex/values";
-import { internalMutation, type MutationCtx } from "./_generated/server";
-import type { Id } from "./_generated/dataModel";
-import { normalizeTitle, UNTITLED } from "./lib/validation";
-import { saveContent } from "./lib/nodeContent";
-import { requireNode, requireThread } from "./lib/auth";
+import { internalMutation } from "./_generated/server";
+import { requireNode, requireNodes, requireProject } from "./lib/access";
 import { userMutation, userQuery } from "./lib/functions";
+import {
+  checkConnection,
+  deleteNodes,
+  insertNode,
+  liveNodes,
+  positionValidator,
+  restoreNodes,
+  sizeValidator,
+} from "./lib/graph";
+import { checkPosition, checkSize, normalizeTitle, UNTITLED } from "./lib/validation";
 
-export const listByThread = userQuery({
-  args: { threadId: v.id("threads") },
+/*
+ * The canvas's nodes. Groups have their own functions (groups.ts); every
+ * other node type is made here. Deleting only marks a node, so restore
+ * (the Restore toast, undo) brings it back with its id and connections.
+ */
+
+/** How many nodes one move can carry, e.g. a dragged selection. */
+const MAX_MOVE = 500;
+
+/** Every node on the canvas. */
+export const list = userQuery({
+  args: { projectId: v.id("projects") },
   handler: async (ctx, args) => {
-    await requireThread(ctx, args.threadId);
-    return await ctx.db
-      .query("nodes")
-      .withIndex("by_threadId", (q) => q.eq("threadId", args.threadId))
-      .take(500);
+    await requireProject(ctx, args.projectId);
+    return await liveNodes(ctx, args.projectId);
   },
 });
 
 export const get = userQuery({
   args: { nodeId: v.id("nodes") },
   handler: async (ctx, args) => {
-    return await requireNode(ctx, args.nodeId);
+    const { node } = await requireNode(ctx, args.nodeId);
+    return node;
   },
 });
 
-export const rename = userMutation({
+/**
+ * Makes a node of a type you add by hand. With `connectFrom`, also
+ * connects that node into it, in the same transaction (a connection
+ * dragged out to empty canvas): if the connection isn't allowed, no node
+ * is made either.
+ */
+export const create = userMutation({
   args: {
-    nodeId: v.id("nodes"),
-    title: v.string(),
+    projectId: v.id("projects"),
+    type: v.union(v.literal("chat"), v.literal("document")),
+    position: positionValidator,
+    title: v.optional(v.string()),
+    size: v.optional(sizeValidator),
+    connectFrom: v.optional(v.id("nodes")),
   },
   handler: async (ctx, args) => {
-    await requireNode(ctx, args.nodeId);
-    const title = normalizeTitle(args.title, "Node title");
-    await ctx.db.patch(args.nodeId, { title });
-    return null;
+    await requireProject(ctx, args.projectId);
+    const from = args.connectFrom && (await requireNode(ctx, args.connectFrom)).node;
+    const nodeId = await insertNode(ctx, {
+      projectId: args.projectId,
+      userId: ctx.userId,
+      title: args.title ?? UNTITLED,
+      position: args.position,
+      size: args.size,
+      data: { type: args.type },
+    });
+    if (from) {
+      await checkConnection(ctx, from, (await ctx.db.get(nodeId))!);
+      await ctx.db.insert("edges", { projectId: args.projectId, userId: ctx.userId, from: from._id, to: nodeId });
+    }
+    await ctx.db.patch(args.projectId, { updatedAt: Date.now() });
+    return nodeId;
   },
 });
 
 /**
  * Names an untitled node from the AI's suggestion, and its project too
- * when it's the root. Leaves it alone if the user named it meanwhile.
+ * while that's untitled. Leaves either alone if the user named it meanwhile.
  */
 export const setGeneratedTitle = internalMutation({
   args: { nodeId: v.id("nodes"), title: v.string() },
@@ -49,153 +85,79 @@ export const setGeneratedTitle = internalMutation({
     if (!node || node.title !== UNTITLED) return null;
     const title = normalizeTitle(args.title, "Node title");
     await ctx.db.patch(node._id, { title });
-    if (node.parentId === null) {
-      await ctx.db.patch(node.threadId, { name: title, updatedAt: Date.now() });
-    }
+    const project = await ctx.db.get(node.projectId);
+    if (project?.name === UNTITLED) await ctx.db.patch(project._id, { name: title, updatedAt: Date.now() });
     return null;
   },
 });
 
-export const updatePosition = userMutation({
-  args: {
-    nodeId: v.id("nodes"),
-    position: v.object({ x: v.number(), y: v.number() }),
-  },
+/** Moves nodes to where they were dropped. To move a group with its members, use groups.move. */
+export const move = userMutation({
+  args: { moves: v.array(v.object({ nodeId: v.id("nodes"), position: positionValidator })) },
   handler: async (ctx, args) => {
-    await requireNode(ctx, args.nodeId);
-    await ctx.db.patch(args.nodeId, { position: args.position });
-    return null;
-  },
-});
-
-/** Moves several of a project's nodes at once: Tidy up, and its Undo. */
-export const setPositions = userMutation({
-  args: {
-    threadId: v.id("threads"),
-    positions: v.array(
-      v.object({
-        nodeId: v.id("nodes"),
-        position: v.object({ x: v.number(), y: v.number() }),
-      }),
-    ),
-  },
-  handler: async (ctx, args) => {
-    await requireThread(ctx, args.threadId);
-    for (const { nodeId, position } of args.positions) {
-      const node = await requireNode(ctx, nodeId);
-      // Only this project's nodes.
-      if (node.threadId !== args.threadId) {
-        throw new ConvexError({ code: "NOT_FOUND", message: "Not found" });
-      }
+    if (args.moves.length > MAX_MOVE) throw new Error(`Can't move more than ${MAX_MOVE} nodes at once`);
+    await requireNodes(
+      ctx,
+      args.moves.map((m) => m.nodeId),
+    );
+    for (const { nodeId, position } of args.moves) {
+      checkPosition(position);
       await ctx.db.patch(nodeId, { position });
     }
     return null;
   },
 });
 
-export const createEmptyBranch = userMutation({
-  args: {
-    parentId: v.id("nodes"),
-    position: v.optional(v.object({ x: v.number(), y: v.number() })),
-  },
-  handler: async (ctx, args) => {
-    const parent = await requireNode(ctx, args.parentId);
-
-    const childId = await ctx.db.insert("nodes", {
-      userId: parent.userId,
-      threadId: parent.threadId,
-      parentId: args.parentId,
-      title: UNTITLED,
-      position: args.position,
-    });
-
-    return { childId };
-  },
-});
-
-export const updateContent = userMutation({
+/**
+ * Sets the card's size, or (with `null`) back to the type's default.
+ * Resizing from a top or left edge moves the card too: pass where it is now.
+ */
+export const resize = userMutation({
   args: {
     nodeId: v.id("nodes"),
-    /** Markdown. */
-    content: v.string(),
+    size: v.union(sizeValidator, v.null()),
+    position: v.optional(positionValidator),
   },
-  handler: async (ctx, args) => {
-    const node = await requireNode(ctx, args.nodeId);
-    await saveContent(ctx, node, args.content);
-    return null;
-  },
-});
-
-export const deleteLeafNode = userMutation({
-  args: { nodeId: v.id("nodes") },
   handler: async (ctx, args) => {
     await requireNode(ctx, args.nodeId);
-
-    const children = await ctx.db
-      .query("nodes")
-      .withIndex("by_parentId", (q) => q.eq("parentId", args.nodeId))
-      .first();
-    if (children) throw new ConvexError("Cannot delete a node with children");
-
-    await deleteNodeAndChat(ctx, args.nodeId);
+    if (args.size) checkSize(args.size);
+    if (args.position) checkPosition(args.position);
+    await ctx.db.patch(args.nodeId, { size: args.size ?? undefined, ...(args.position && { position: args.position }) });
     return null;
   },
 });
 
-export const deleteSubtree = userMutation({
-  args: { nodeId: v.id("nodes") },
+export const rename = userMutation({
+  args: { nodeId: v.id("nodes"), title: v.string() },
   handler: async (ctx, args) => {
-    const root = await requireNode(ctx, args.nodeId);
-
-    const toDelete: Id<"nodes">[] = [];
-    const queue: Id<"nodes">[] = [args.nodeId];
-    while (queue.length > 0) {
-      const current = queue.shift()!;
-      toDelete.push(current);
-      const children = await ctx.db
-        .query("nodes")
-        .withIndex("by_parentId", (q) => q.eq("parentId", current))
-        .take(500);
-      for (const child of children) {
-        if (child.userId !== root.userId) {
-          throw new ConvexError({ code: "NOT_FOUND", message: "Not found" });
-        }
-        queue.push(child._id);
-      }
-    }
-
-    for (const id of toDelete) {
-      await deleteNodeAndChat(ctx, id);
-    }
-
-    return { deletedCount: toDelete.length };
+    const { node } = await requireNode(ctx, args.nodeId);
+    await ctx.db.patch(args.nodeId, { title: normalizeTitle(args.title) });
+    await ctx.db.patch(node.projectId, { updatedAt: Date.now() });
+    return null;
   },
 });
 
-/** Deletes a node with its chat, messages and suggested edits. */
-export async function deleteNodeAndChat(ctx: MutationCtx, nodeId: Id<"nodes">) {
-  const proposals = await ctx.db
-    .query("proposals")
-    .withIndex("by_nodeId_and_status", (q) => q.eq("nodeId", nodeId))
-    .take(500);
-  for (const proposal of proposals) {
-    await ctx.db.delete(proposal._id);
-  }
+/**
+ * Deletes nodes with their connections. A group goes with its members;
+ * to keep them, use groups.ungroup. Returns every node deleted, for undo.
+ */
+export const remove = userMutation({
+  args: { nodeIds: v.array(v.id("nodes")) },
+  handler: async (ctx, args) => {
+    const { nodes, project } = await requireNodes(ctx, args.nodeIds);
+    const deleted = await deleteNodes(ctx, nodes);
+    await ctx.db.patch(project._id, { updatedAt: Date.now() });
+    return deleted;
+  },
+});
 
-  const chat = await ctx.db
-    .query("chats")
-    .withIndex("by_nodeId", (q) => q.eq("nodeId", nodeId))
-    .first();
-  if (chat) {
-    const messages = await ctx.db
-      .query("messages")
-      .withIndex("by_chatId_and_index", (q) => q.eq("chatId", chat._id))
-      .take(500);
-    for (const msg of messages) {
-      await ctx.db.delete(msg._id);
-    }
-    await ctx.db.delete(chat._id);
-  }
-
-  await ctx.db.delete(nodeId);
-}
+/** Brings deleted nodes back, with what was deleted with them. */
+export const restore = userMutation({
+  args: { nodeIds: v.array(v.id("nodes")) },
+  handler: async (ctx, args) => {
+    const { nodes, project } = await requireNodes(ctx, args.nodeIds, { includeDeleted: true });
+    await restoreNodes(ctx, nodes);
+    await ctx.db.patch(project._id, { updatedAt: Date.now() });
+    return null;
+  },
+});

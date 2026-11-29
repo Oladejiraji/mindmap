@@ -7,7 +7,7 @@ import { SCOPES, type Command, type CommandScope, type CommandSource } from "./t
  * Which commands exist right now, and whether the palette is open. A
  * component adds its commands with `useCommands` while it's mounted, so
  * each page and feature owns its own and the palette knows none of them.
- * Outside React, like edit-preview, since the palette and the components
+ * Outside React, since the palette and the components
  * adding commands sit in different parts of the tree.
  */
 

@@ -15,20 +15,27 @@ import { startersFor } from "./starter-prompts";
 import { useInitialOrg } from "./initial-org";
 
 /*
- * The /new page: your first message starts a project. Sending creates it
- * and opens the canvas, where the reply streams into the root's chat.
+ * The /new page: what you type starts a project, named after it, and is
+ * sent into the chat it starts with. It opens on the canvas with that chat
+ * selected, so the reply streams into its card.
  */
+
+/** A project's name from what was typed: its first line, cut at a word. */
+const MAX_NAME = 60;
+function nameFrom(text: string): string {
+  const line = text.trim().split("\n")[0].trim();
+  if (line.length <= MAX_NAME) return line;
+  const cut = line.slice(0, MAX_NAME);
+  return `${cut.slice(0, cut.lastIndexOf(" ") > 20 ? cut.lastIndexOf(" ") : MAX_NAME)}…`;
+}
 
 export function NewProjectComposer() {
   const router = useRouter();
-  const createThread = useMutation(api.threads.create);
+  const createProject = useMutation(api.projects.create);
   const sendMessage = useMutation(api.chat.send);
   // If the project was made but the message didn't send, the next try
   // sends into that project rather than making another.
-  const created = useRef<{
-    threadId: Id<"threads">;
-    rootNodeId: Id<"nodes">;
-  } | null>(null);
+  const created = useRef<{ projectId: Id<"projects">; chatId: Id<"nodes"> } | null>(null);
   // The + menu can hand over text typed into its search (?name=).
   const initial = useSearchParams().get("name") ?? "";
   // Sent: the box waits, busy, until the canvas opens.
@@ -47,13 +54,11 @@ export function NewProjectComposer() {
   // Rejecting keeps the text in the box for another try.
   const start = async (content: string) => {
     try {
-      created.current ??= await createThread({});
-      const { threadId, rootNodeId } = created.current;
-      await sendMessage({ nodeId: rootNodeId, content });
+      created.current ??= await createProject({ name: nameFrom(content) });
+      const { projectId, chatId } = created.current;
+      await sendMessage({ nodeId: chatId, content });
       setLeaving(true);
-      // Land on the canvas with the root's panel open on its chat: the reply
-      // streams in there, and its suggested first document shows under it.
-      router.replace(`${routes.node(threadId, rootNodeId)}&tab=chat`);
+      router.replace(routes.reveal(projectId, chatId));
     } catch (err) {
       handleError(err, "Failed to start chat");
       throw err;

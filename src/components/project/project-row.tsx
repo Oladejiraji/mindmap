@@ -9,11 +9,11 @@ import { routes } from "@/lib/routes";
 import { LogoIcon } from "@/components/icons/sidebar-toggle";
 import { api } from "@convex/api";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
-import { useConvex, useMutation } from "convex/react";
+import { useMutation } from "convex/react";
+import { useExport } from "@/lib/export-markdown";
 import { handleError } from "@/lib/handle-error";
-import { downloadProject } from "@/lib/export-markdown";
 import type { Id } from "@convex/dataModel";
-import { renameThreadOptimistic } from "@/lib/optimistic";
+import { renameProjectOptimistic } from "@/lib/optimistic";
 
 const menuItemClass =
   "corner-squircle flex w-full cursor-pointer items-center gap-2 rounded-[14px] px-2 py-1.5 text-caption-lg text-fg-secondary transition-colors data-[highlighted]:bg-foreground/6 data-[highlighted]:text-fg-primary outline-none";
@@ -21,31 +21,31 @@ const menuItemClass =
 
 export function ProjectRow({
   name,
-  threadId,
-  search,
+  projectId,
+  focus,
   createdAt,
   updatedAt,
 }: {
   name: string;
-  threadId: string;
-  /** Where you last were in the project, so the link brings you back there. */
-  search?: string;
+  projectId: Id<"projects">;
+  /** The node you last had in focus, so the link brings you back to it. */
+  focus?: Id<"nodes">;
   createdAt: number;
   updatedAt?: number;
 }) {
   const router = useRouter();
-  const removeThread = useMutation(api.threads.remove);
-  const convex = useConvex();
-  const renameThread = useMutation(api.threads.rename).withOptimisticUpdate(renameThreadOptimistic);
+  const removeProject = useMutation(api.projects.remove);
+  const exports = useExport();
+  const renameProject = useMutation(api.projects.rename).withOptimisticUpdate(renameProjectOptimistic);
   const [showDelete, setShowDelete] = useState(false);
   const [isRenaming, setIsRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState(name);
   const inputRef = useRef<HTMLInputElement>(null);
-  const href = search ? `${routes.thread(threadId)}?${search}` : routes.thread(threadId);
+  const href = focus ? routes.focus(projectId, focus) : routes.project(projectId);
 
   const handleDelete = async () => {
     try {
-      await removeThread({ threadId: threadId as Id<"threads"> });
+      await removeProject({ projectId });
     } catch (err) {
       handleError(err, "Failed to delete project");
     }
@@ -65,8 +65,8 @@ export function ProjectRow({
     const trimmed = renameValue.trim();
     if (!trimmed || trimmed === name) return;
     try {
-      await renameThread({
-        threadId: threadId as Id<"threads">,
+      await renameProject({
+        projectId,
         name: trimmed,
       });
     } catch (err) {
@@ -141,14 +141,7 @@ export function ProjectRow({
               <ContextMenu.Item className={menuItemClass} onClick={startRename}>
                 Rename
               </ContextMenu.Item>
-              <ContextMenu.Item
-                className={menuItemClass}
-                onClick={() =>
-                  downloadProject(convex, threadId as Id<"threads">, name).catch((err) =>
-                    handleError(err, "Couldn't download the project"),
-                  )
-                }
-              >
+              <ContextMenu.Item className={menuItemClass} onClick={() => void exports.downloadProject(projectId, name)}>
                 Download as markdown
               </ContextMenu.Item>
               <ContextMenu.Item

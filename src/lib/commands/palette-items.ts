@@ -1,5 +1,6 @@
 import type { FunctionReturnType } from "convex/server";
 import type { api } from "@convex/api";
+import type { Id } from "@convex/dataModel";
 import { matchCommands } from "./match";
 import type { Command, CommandGroup } from "./types";
 
@@ -12,7 +13,7 @@ import type { Command, CommandGroup } from "./types";
  */
 
 export type SearchResults = FunctionReturnType<typeof api.search.search>;
-type Project = { _id: string; name: string };
+type Project = { _id: Id<"projects">; name: string };
 
 export type PaletteItem =
   | { kind: "command"; key: string; command: Command }

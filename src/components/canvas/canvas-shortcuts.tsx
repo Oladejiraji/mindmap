@@ -1,68 +1,41 @@
 "use client";
 
-import { useCallback } from "react";
 import { Keyboard } from "lucide-react";
 import { CloseIcon } from "@/components/icons/close-icon";
-import type { Id } from "@convex/dataModel";
-import type { Doc } from "@convex/dataModel";
-import { useCanvasShortcuts } from "@/hooks/use-canvas-shortcuts";
-import { useStoredBoolean } from "@/lib/use-stored-boolean";
 import { getShortcutGroup } from "@/lib/shortcuts";
+import { useStoredBoolean } from "@/lib/use-stored-boolean";
 import { cn } from "@/lib/utils";
-import { Tip } from "@/components/ui/tooltip";
 import { Kbd } from "@/components/ui/kbd";
+import { ShortcutKeys } from "@/components/ui/shortcut-keys";
+import { Tip } from "@/components/ui/tooltip";
 
 /*
- * Canvas shortcut hints. A bottom-centre pill that teaches how to add
- * nodes, adapting to whether a node is selected; "?" (or the keyboard
- * button) opens the full list. Dismissing it is remembered; a small
- * keyboard button stays to bring it back.
+ * Canvas shortcut hints: a bottom-centre pill that teaches how to add
+ * and connect nodes; "?" (or the keyboard button) opens the full list.
+ * Dismissing it is remembered; a small keyboard button stays to bring it
+ * back. The keys themselves are in use-canvas-keys.
  */
 
-const CANVAS_SHORTCUTS = getShortcutGroup("Canvas");
-
 const ALL: { keys: React.ReactNode; label: string }[] = [
-  ...CANVAS_SHORTCUTS.map((s) => ({
-    keys: (
-      <span className="flex gap-1">
-        {s.combo.map((c) => (
-          <Kbd key={c}>{c}</Kbd>
-        ))}
-      </span>
-    ),
-    label: s.hint,
-  })),
-  { keys: <span className="text-caption-lg text-fg-secondary">Drag a handle</span>, label: "Drop a branch where you want it" },
-  { keys: <span className="text-caption-lg text-fg-secondary">Double-click</span>, label: "Rename a node" },
-  { keys: <span className="text-caption-lg text-fg-secondary">Click</span>, label: "Select a node, or clear on empty canvas" },
+  ...getShortcutGroup("Canvas").map((s) => ({ keys: <ShortcutKeys shortcut={s} />, label: s.hint })),
+  { keys: <Hint>Drag a handle</Hint>, label: "Connect it to another node, or drop it on empty canvas for a new chat" },
+  { keys: <Hint>Drag a corner</Hint>, label: "Resize the selected node" },
+  { keys: <Hint>Shift-click</Hint>, label: "Select several nodes. Shift-drag on empty canvas draws a box" },
+  { keys: <Hint>Double-click</Hint>, label: "Rename a node" },
 ];
 
+function Hint({ children }: { children: React.ReactNode }) {
+  return <span className="text-caption-lg text-fg-secondary">{children}</span>;
+}
+
 export function CanvasShortcuts({
-  nodes,
-  selectedNodeId,
-  createBranch,
-  onTidy,
-  onTogglePanel,
-  enabled,
   expanded,
   onExpandedChange,
 }: {
-  nodes: Doc<"nodes">[];
-  selectedNodeId: string | null;
-  createBranch: (parentId: Id<"nodes">) => void;
-  onTidy: () => void;
-  onTogglePanel: (nodeId: Id<"nodes">) => void;
-  enabled: boolean;
   expanded: boolean;
   onExpandedChange: (open: boolean) => void;
 }) {
   const [visible, setVisible] = useStoredBoolean("mindmap:canvas-hints", true);
-  const onToggleHelp = useCallback(() => onExpandedChange(!expanded), [onExpandedChange, expanded]);
-
-  useCanvasShortcuts({ nodes, selectedNodeId, createBranch, onTidy, onTogglePanel, onToggleHelp, enabled });
-
-  const hasSelection = !!selectedNodeId;
-  const isRootSelected = hasSelection && nodes.find((n) => n._id === selectedNodeId)?.parentId === null;
 
   if (!visible) {
     return (
@@ -82,7 +55,7 @@ export function CanvasShortcuts({
   return (
     <div className="absolute bottom-4 left-1/2 z-10 flex -translate-x-1/2 flex-col items-center gap-2">
       {expanded && (
-        <div role="dialog" aria-label="Canvas shortcuts" className="w-[400px] rounded-xl bg-surface-modal p-2 shadow-large">
+        <div role="dialog" aria-label="Canvas shortcuts" className="w-[440px] rounded-xl bg-surface-modal p-2 shadow-large">
           <p className="px-2 pt-1 pb-2 text-caption-lg font-medium text-fg-tertiary">Canvas shortcuts</p>
           <ul className="flex flex-col">
             {ALL.map((s) => (
@@ -96,18 +69,13 @@ export function CanvasShortcuts({
       )}
 
       <div className="flex h-10 items-center gap-3 rounded-full bg-surface-container pr-1.5 pl-4 whitespace-nowrap text-body-sm text-fg-secondary shadow-default inset-ring-[0.5px] inset-ring-border-default">
-        {hasSelection ? (
-          <>
-            <span className="flex items-center gap-1.5"><Kbd>Tab</Kbd> Add branch</span>
-            {!isRootSelected && <span className="flex items-center gap-1.5"><Kbd>↵</Kbd> Add sibling</span>}
-            <span className="hidden items-center gap-1.5 @2xl:flex">Double-click to rename</span>
-          </>
-        ) : (
-          <>
-            <span className="flex items-center gap-1.5"><Kbd>Tab</Kbd> Add a branch</span>
-            <span className="hidden @2xl:inline">or drag from a node&apos;s handle</span>
-          </>
-        )}
+        <span className="flex items-center gap-1.5">
+          <Kbd>C</Kbd> Chat
+        </span>
+        <span className="flex items-center gap-1.5">
+          <Kbd>D</Kbd> Document
+        </span>
+        <span className="hidden @2xl:inline">Drag a handle to connect</span>
         <span className="flex items-center gap-0.5">
           <Tip label={<>All shortcuts <span className="text-white/50">?</span></>} side="top">
             <button

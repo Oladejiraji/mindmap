@@ -1,72 +1,75 @@
-import { convexTest } from "convex-test";
 import { describe, expect, test } from "vitest";
-import schema from "./schema";
 import { api } from "./_generated/api";
-import { modules } from "./test.setup";
 import { plainText, snippet } from "./lib/search";
+import { newNode, newProject, setup, UNAUTHORIZED } from "./test.helpers";
 
-async function setup() {
-  const t = convexTest(schema, modules);
-  const ids = await t.run(async (ctx) => {
-    const pricing = await ctx.db.insert("threads", { userId: "alice", name: "Self-serve pricing" });
-    const trip = await ctx.db.insert("threads", { userId: "alice", name: "Japan trip" });
-    const root = await ctx.db.insert("nodes", {
-      userId: "alice",
-      threadId: pricing,
-      parentId: null,
-      title: "Self-serve pricing",
-      content: "## Plans\n\nTeam is **$24** per user a month.",
-    });
-    await ctx.db.insert("nodes", { userId: "alice", threadId: pricing, parentId: root, title: "Team seats" });
-    await ctx.db.insert("nodes", {
-      userId: "alice",
-      threadId: trip,
-      parentId: null,
-      title: "Japan trip",
-      content: "Book the team dinner in Kyoto.",
-    });
-    await ctx.db.insert("threads", { userId: "bob", name: "Bob's team" });
-    return { pricing, trip };
-  });
-  return { t, ...ids, alice: t.withIdentity({ subject: "alice" }), bob: t.withIdentity({ subject: "bob" }) };
+async function seeded() {
+  const users = setup();
+  const { alice, bob } = users;
+  const pricing = await newProject(alice, "Self-serve pricing");
+  const trip = await newProject(alice, "Japan trip");
+  const plans = await newNode(alice, pricing.projectId, "document", "Plans");
+  await alice.mutation(api.documents.save, { nodeId: plans, content: "## Plans\n\nTeam is **$24** per user a month." });
+  await newNode(alice, pricing.projectId, "chat", "Team seats");
+  const kyoto = await newNode(alice, trip.projectId, "document", "Kyoto");
+  await alice.mutation(api.documents.save, { nodeId: kyoto, content: "Book the team dinner in Kyoto." });
+  await newProject(bob, "Bob's team");
+  return { ...users, pricing: pricing.projectId, trip: trip.projectId, plans, kyoto };
 }
 
 describe("search", () => {
   test("finds nodes by title and by document, titles first, with their project", async () => {
-    const { alice } = await setup();
+    const { alice } = await seeded();
     const { nodes } = await alice.query(api.search.search, { query: "team" });
-    expect(nodes.map((n) => n.title)).toEqual(["Team seats", "Self-serve pricing", "Japan trip"]);
-    expect(nodes[1]).toMatchObject({ project: "Self-serve pricing", snippet: "Plans Team is $24 per user a month." });
+    expect(nodes.map((n) => n.title)).toEqual(["Team seats", "Plans", "Kyoto"]);
+    expect(nodes[1]).toMatchObject({
+      type: "document",
+      project: "Self-serve pricing",
+      snippet: "Plans Team is $24 per user a month.",
+    });
     expect(nodes[0].snippet).toBeNull();
   });
 
   test("ranks the project you're in first", async () => {
-    const { alice, trip } = await setup();
-    const { nodes } = await alice.query(api.search.search, { query: "team", threadId: trip });
-    expect(nodes[0].title).toBe("Japan trip");
+    const { alice, trip } = await seeded();
+    const { nodes } = await alice.query(api.search.search, { query: "team", projectId: trip });
+    expect(nodes[0].title).toBe("Kyoto");
+  });
+
+  test("a title match shows its document's text", async () => {
+    const { alice } = await seeded();
+    const { nodes } = await alice.query(api.search.search, { query: "kyoto" });
+    expect(nodes[0]).toMatchObject({ title: "Kyoto", snippet: "Book the team dinner in Kyoto." });
+  });
+
+  test("leaves out deleted nodes, and nodes of deleted projects", async () => {
+    const { alice, kyoto, pricing } = await seeded();
+    await alice.mutation(api.nodes.remove, { nodeIds: [kyoto] });
+    await alice.mutation(api.projects.remove, { projectId: pricing });
+    expect((await alice.query(api.search.search, { query: "team" })).nodes).toEqual([]);
   });
 
   test("matches the last word as you type it", async () => {
-    const { alice } = await setup();
+    const { alice } = await seeded();
     const { projects } = await alice.query(api.search.search, { query: "pric" });
     expect(projects.map((p) => p.name)).toEqual(["Self-serve pricing"]);
   });
 
   test("never returns someone else's nodes or projects", async () => {
-    const { bob } = await setup();
+    const { bob } = await seeded();
     const result = await bob.query(api.search.search, { query: "team" });
     expect(result.nodes).toEqual([]);
     expect(result.projects.map((p) => p.name)).toEqual(["Bob's team"]);
   });
 
   test("an empty search finds nothing", async () => {
-    const { alice } = await setup();
+    const { alice } = await seeded();
     expect(await alice.query(api.search.search, { query: "  " })).toEqual({ nodes: [], projects: [] });
   });
 
   test("needs you to be signed in", async () => {
-    const { t } = await setup();
-    await expect(t.query(api.search.search, { query: "team" })).rejects.toMatchObject({ data: { code: "UNAUTHORIZED" } });
+    const { t } = await seeded();
+    await expect(t.query(api.search.search, { query: "team" })).rejects.toMatchObject(UNAUTHORIZED);
   });
 });
 

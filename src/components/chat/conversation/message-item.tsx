@@ -1,32 +1,29 @@
 "use client";
 
-import type { Doc, Id } from "@convex/dataModel";
+import type { Doc } from "@convex/dataModel";
 import { RenderIf } from "@/components/shared/render-if";
 import { MessageBubble } from "../message-bubble";
-import { ProposalCard, ProposalPlaceholder, type Proposal } from "../proposal-card";
+import { SuggestionCard, SuggestionPlaceholder, type Suggestion } from "../suggestion-card";
 import { ReplyActions } from "./reply-actions";
 import { ReplyInterrupted } from "./reply-interrupted";
 import { ReplySteps } from "./reply-steps";
 
-/** One message, with what came with it: context steps, a suggested edit, Try again, actions. */
+/** One message, with what came with it: context steps, a suggestion, Try again, actions. */
 export function MessageItem({
-  nodeId,
   message,
-  proposal,
+  suggestion,
   priorMessages,
-  parentNotes,
+  reads,
   onRetry,
   onBranch,
 }: {
-  /** The node whose conversation it's in: a suggested edit is to it. */
-  nodeId: Id<"nodes">;
   message: Doc<"messages">;
-  /** The edit this reply suggested, if any. */
-  proposal?: Proposal;
+  /** The changes this reply suggested, if any. */
+  suggestion?: Suggestion;
   /** How many messages came before it in its node. */
   priorMessages: number;
   /** Shows the context steps above a reply. */
-  parentNotes?: string[];
+  reads?: string[];
   /** Offers Try again if this reply failed. */
   onRetry?: () => void;
   /** Shows the actions under a finished reply. */
@@ -37,13 +34,19 @@ export function MessageItem({
     // data-message: the chat around it finds the newest one to scroll to.
     // data-role: so it can indent replies to line up with its composer.
     <div data-message data-role={message.role} className="group/msg">
-      <RenderIf condition={isReply && !!parentNotes}>
-        <ReplySteps parentNotes={parentNotes ?? []} priorMessages={priorMessages} />
+      <RenderIf condition={isReply && !!reads}>
+        <ReplySteps
+          message={message}
+          reads={reads ?? []}
+          priorMessages={priorMessages}
+          suggested={!!suggestion || !!message.draftingSuggestion}
+        />
       </RenderIf>
-      <MessageBubble message={message} />
-      {proposal && <ProposalCard proposal={proposal} nodeId={nodeId} />}
-      <RenderIf condition={!proposal && !!message.isStreaming && !!message.draftingEdit}>
-        <ProposalPlaceholder nodeId={nodeId} draft={message.draftSuggestion} />
+      {/* With the steps line above, it says "Thinking…", so the bubble doesn't too. */}
+      <MessageBubble message={message} thinking={!(isReply && reads)} />
+      {suggestion && <SuggestionCard suggestion={suggestion} />}
+      <RenderIf condition={!suggestion && !!message.isStreaming && !!message.draftingSuggestion}>
+        <SuggestionPlaceholder draft={message.draftSuggestion} />
       </RenderIf>
       <RenderIf condition={message.interrupted !== undefined}>
         <ReplyInterrupted failed={message.interrupted === "failed"} onRetry={onRetry} />

@@ -1,21 +1,20 @@
 import { anthropic } from "@ai-sdk/anthropic";
-import { generateText, parsePartialJson, streamText, type LanguageModelUsage, type ModelMessage, type TypedToolCall } from "ai";
+import { generateText, parsePartialJson, streamText, type LanguageModelUsage, type ModelMessage } from "ai";
 import type { ActionCtx } from "../_generated/server";
 import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { toModelInput, type ModelInput, type PromptContext } from "./context";
 import { CHAT_MODEL, TITLE_MODEL } from "./models";
-import { applyEdits, diffBlocks, DocumentEditError, type DocumentEdit } from "./document";
-import { chatTools, MAX_BRANCHES, PROPOSE_TOOL } from "./tools";
-import type { ProposalContent, ProposedBranch } from "./proposals";
+import { readSuggestion, type ReadSuggestion } from "./suggestions";
+import { chatTools, PROPOSE_TOOL } from "./tools";
 
 const PATCH_INTERVAL_MS = 100;
 
 /**
- * Writes the reply `messageId` for the given node:
- *   1. Reads the prompt context (ancestor walk) via an internal query.
+ * Writes the reply `messageId` in the given node's thread:
+ *   1. Reads the prompt context (everything upstream) via an internal query.
  *   2. Streams the model's reply, saving the text every 100ms.
- *   3. Closes the reply with its final text and suggested edit, if any.
+ *   3. Closes the reply with its final text and its suggestion, if any.
  *
  * Every save also says whether the reply was closed meanwhile (the user
  * stopped it, or it timed out). If so, the model call is cancelled and the
@@ -30,14 +29,14 @@ export async function streamAssistantResponse(
   const abort = new AbortController();
   let buffer = "";
   let lastPatch = Date.now();
-  let proposal: ProposalContent | undefined;
+  let suggestion: ReadSuggestion | undefined;
   let failed = false;
   let closed = false;
 
   try {
     const context: PromptContext | null = await ctx.runQuery(internal.chat.getContext, { nodeId });
     if (!context) throw new Error("Node not found");
-    // The edit tool has no execute function, so a tool call ends the reply
+    // The tool has no execute function, so a tool call ends the reply
     // (one step) and comes back in `toolCalls` for the user to answer.
     const result = streamText({
       model: anthropic(CHAT_MODEL),
@@ -47,15 +46,19 @@ export async function streamAssistantResponse(
     });
 
     // The full stream, not just the text: it also says when the model
-    // starts writing an edit, which takes a few seconds after the text
-    // ends. The chat shows a placeholder for that wait.
-    let draftingEdit = false;
+    // starts writing a suggestion, which takes a few seconds after the
+    // text ends. The chat shows the suggestion filling in meanwhile.
+    let drafting = false;
     // The suggestion's JSON so far, read as it streams for the card.
     let toolJson = "";
     let lastDraft = "";
     for await (const part of result.fullStream) {
       if (part.type === "error") throw part.error;
-      if (part.type === "tool-input-delta") {
+      if (part.type === "tool-input-start" && part.toolName === PROPOSE_TOOL && !drafting) {
+        drafting = true;
+        ({ closed } = await ctx.runMutation(internal.messages.startDraftingSuggestion, { messageId, content: buffer }));
+        lastPatch = Date.now();
+      } else if (part.type === "tool-input-delta") {
         toolJson += part.delta;
         if (Date.now() - lastPatch >= PATCH_INTERVAL_MS) {
           const draft = await readDraft(toolJson);
@@ -67,11 +70,6 @@ export async function streamAssistantResponse(
             lastPatch = Date.now();
           }
         }
-      }
-      if (part.type === "tool-input-start" && part.toolName === PROPOSE_TOOL && !draftingEdit) {
-        draftingEdit = true;
-        ({ closed } = await ctx.runMutation(internal.messages.startDraftingEdit, { messageId, content: buffer }));
-        lastPatch = Date.now();
       } else if (part.type === "text-delta") {
         buffer += part.text;
         if (Date.now() - lastPatch < PATCH_INTERVAL_MS) continue;
@@ -84,149 +82,77 @@ export async function streamAssistantResponse(
       abort.abort();
       return;
     }
-    proposal = readProposal(await result.toolCalls, context);
-    logUsage(nodeId, await result.usage);
+    suggestion = readSuggestion(await result.toolCalls, context);
+    logUsage(nodeId, context, await result.usage);
   } catch (err) {
     console.error("Reply failed:", err);
     failed = true;
   }
 
-  await ctx.runMutation(internal.messages.finishStreamingMessage, {
-    messageId,
-    content: buffer,
-    failed,
-    proposal,
-  });
+  await ctx.runMutation(internal.messages.finishStreamingMessage, { messageId, content: buffer, failed, suggestion });
 }
 
 const CACHE = { anthropic: { cacheControl: { type: "ephemeral" as const } } };
 
 /**
  * The prompt as messages, with two cache points: after the instructions
- * and ancestors, and after the chat. What changes between replies (the
- * current document and the rest of `current`) goes after the second, at
- * the end of the user's latest message, so the chat before it is read from
- * the cache. The next reply finds that cache, since its chat starts with
- * the same turns.
+ * and upstream nodes, and after the thread. What changes between replies
+ * (`current`) goes after the second, at the end of the user's latest
+ * message, so the thread before it is read from the cache. The next reply
+ * finds that cache, since its thread starts with the same turns.
  */
 export function cachedMessages({ system, messages, current }: ModelInput): ModelMessage[] {
   const history: ModelMessage[] = messages.map((m) => ({ role: m.role, content: m.content }));
   const last = messages.at(-1);
   // The latest turn is the user's message being answered.
   if (last?.role === "user") history.pop();
+  const latest = [
+    ...(last?.role === "user" ? [{ type: "text" as const, text: last.content, providerOptions: CACHE }] : []),
+    ...(current ? [{ type: "text" as const, text: current }] : []),
+  ];
   return [
     { role: "system", content: system, providerOptions: CACHE },
     ...history,
-    {
-      role: "user",
-      content: [
-        ...(last?.role === "user" ? [{ type: "text" as const, text: last.content, providerOptions: CACHE }] : []),
-        { type: "text" as const, text: current },
-      ],
-    },
+    ...(latest.length > 0 ? [{ role: "user" as const, content: latest }] : []),
   ];
 }
 
-/** One line per reply: how big the prompt was and how much came from the cache. */
-function logUsage(nodeId: Id<"nodes">, usage: LanguageModelUsage) {
+/** One line per reply: how big the prompt was, how much came from the cache, and how much it read. */
+function logUsage(nodeId: Id<"nodes">, context: PromptContext, usage: LanguageModelUsage) {
   const { cacheReadTokens = 0, cacheWriteTokens = 0, noCacheTokens = 0 } = usage.inputTokenDetails;
   console.log(
-    `[usage] node=${nodeId} input=${usage.inputTokens ?? 0} cached=${cacheReadTokens} written=${cacheWriteTokens} uncached=${noCacheTokens} output=${usage.outputTokens ?? 0}`,
+    `[usage] node=${nodeId} upstream=${context.upstream.length} leftOut=${context.leftOut} input=${usage.inputTokens ?? 0} cached=${cacheReadTokens} written=${cacheWriteTokens} uncached=${noCacheTokens} output=${usage.outputTokens ?? 0}`,
   );
 }
 
 /**
  * What's arrived of a suggestion the model is still writing, from its
- * partial JSON: the reason so far, how many edits, and the titles of the
- * branches. Null until there's something to show.
+ * partial JSON: the reason so far, how many edits, and the new nodes'
+ * titles. Null until there's something to show.
  */
 async function readDraft(json: string) {
   const { value } = await parsePartialJson(json);
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const input = value as { reason?: unknown; edits?: unknown; branches?: unknown };
+  const input = value as { reason?: unknown; edits?: unknown; newNodes?: unknown };
   const reason = typeof input.reason === "string" && input.reason.trim() ? input.reason : undefined;
-  const edits = Array.isArray(input.edits) ? input.edits.length : 0;
-  const branches = Array.isArray(input.branches)
-    ? input.branches.flatMap((b) =>
-        b && typeof b === "object" && typeof (b as { title?: unknown }).title === "string" && (b as { title: string }).title.trim()
-          ? [(b as { title: string }).title]
-          : [],
-      )
+  const edits = Array.isArray(input.edits)
+    ? input.edits.reduce<number>((n, e) => n + (Array.isArray((e as { changes?: unknown })?.changes) ? (e as { changes: unknown[] }).changes.length : 0), 0)
+    : 0;
+  const nodes = Array.isArray(input.newNodes)
+    ? input.newNodes.flatMap((n) => {
+        const title = (n as { title?: unknown } | null)?.title;
+        return typeof title === "string" && title.trim() ? [title] : [];
+      })
     : [];
-  if (!reason && edits === 0 && branches.length === 0) return null;
-  return { ...(reason && { reason }), edits, branches };
-}
-
-/**
- * What the model suggested, if it made a valid suggestion. Edits are
- * checked against the document the model saw; edits that don't fit (a
- * block that isn't there, the same block changed twice) are dropped and
- * logged, so a bad suggestion never breaks the reply. Branches are tidied:
- * no empty or repeated titles, none that already exist.
- *
- * With a suggestion waiting, the model saw (and edited) the draft. The
- * result is turned back into edits on the real document, so the new
- * suggestion carries the waiting edits it kept, and is saved like any other.
- */
-export function readProposal(
-  toolCalls: TypedToolCall<typeof chatTools>[],
-  context: PromptContext,
-): ProposalContent | undefined {
-  const call = toolCalls.find((c) => c.toolName === PROPOSE_TOOL && !c.dynamic);
-  if (!call || call.toolName !== PROPOSE_TOOL) return undefined;
-  const { reason, edits = [], branches = [] } = call.input;
-
-  const shown = context.draft?.markdown ?? context.current.markdown;
-  let result = shown;
-  if (edits.length > 0) {
-    try {
-      result = applyEdits(shown, edits);
-    } catch (err) {
-      if (!(err instanceof DocumentEditError)) throw err;
-      console.warn("Dropped an invalid document edit:", err.message, JSON.stringify(edits));
-    }
-  }
-  const onDocument: DocumentEdit[] = context.draft
-    ? diffBlocks(context.current.markdown, result)
-    : result === shown
-      ? []
-      : edits;
-
-  const kept = tidyBranches(branches, context.children);
-  // Nothing left: the edits were invalid or only undid the waiting ones,
-  // and no branches. (A waiting suggestion stays; the user can reject it.)
-  if (onDocument.length === 0 && kept.length === 0) return undefined;
-  return {
-    baseVersion: context.contentVersion,
-    reason: reason.trim().slice(0, 300),
-    edits: onDocument,
-    ...(kept.length > 0 && { branches: kept }),
-  };
-}
-
-/** Trimmed, without empty or repeated titles or ones already among the children, at most MAX_BRANCHES. */
-function tidyBranches(branches: ProposedBranch[], children: string[]): ProposedBranch[] {
-  const taken = new Set(children.map((title) => title.trim().toLowerCase()));
-  const out: ProposedBranch[] = [];
-  for (const branch of branches) {
-    const title = branch.title.trim().slice(0, 80);
-    const key = title.toLowerCase();
-    if (!title || taken.has(key)) continue;
-    taken.add(key);
-    out.push({ title, content: branch.content.trim().slice(0, 4000) });
-  }
-  return out.slice(0, MAX_BRANCHES);
+  if (!reason && edits === 0 && nodes.length === 0) return null;
+  return { ...(reason && { reason }), edits, nodes };
 }
 
 /**
  * Names an untitled node from the user's first message. Errors are
  * swallowed so a title failure never breaks the chat.
  */
-export async function maybeGenerateTitle(
-  ctx: ActionCtx,
-  nodeId: Id<"nodes">,
-  firstMessage: string,
-): Promise<void> {
+export async function maybeGenerateTitle(ctx: ActionCtx, nodeId: Id<"nodes">, firstMessage: string): Promise<void> {
   try {
     const { text } = await generateText({
       model: anthropic(TITLE_MODEL),

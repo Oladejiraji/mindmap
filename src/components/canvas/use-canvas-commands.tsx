@@ -2,153 +2,148 @@
 
 import { useRouter } from "next/navigation";
 import { useMutation } from "convex/react";
-import { Copy, Download, FolderDown, Keyboard, Maximize, PanelRightOpen, Sparkles, Trash2 } from "lucide-react";
+import { Copy, Download, Group, Keyboard, Maximize, Maximize2, Redo2, Sparkles, Trash2, Undo2, Ungroup } from "lucide-react";
 import type { Doc, Id } from "@convex/dataModel";
 import { api } from "@convex/api";
 import { useCommands } from "@/lib/commands/registry";
 import type { Command } from "@/lib/commands/types";
-import { branchMarkdown, downloadMarkdown, markdownFileName } from "@/lib/export-markdown";
+import { useExport } from "@/lib/export-markdown";
 import { handleError } from "@/lib/handle-error";
 import { routes } from "@/lib/routes";
 import { useAuthedConvexQuery } from "@/lib/use-authed-query";
-import { BranchNodeIcon } from "@/components/icons/node-icons";
-import type { ExportAction } from "./nodes";
+import { NODE_META } from "@/components/nodes/meta";
+import type { CanvasActions } from "./canvas-actions";
 
 /**
- * The canvas's commands, run by the same handlers as its shortcuts and
- * node menus: the project's (add a branch, tidy, download, delete), and the
- * node you're on's (the one open in the panel, else the selected one).
- * Only while the canvas is showing, not under a full-screen chat.
+ * The canvas's commands, run by the same actions as its cards and keys:
+ * the selected node's (focus, delete), and the project's (add a chat or
+ * document, zoom to fit, the shortcut list, delete the project). Only
+ * while the canvas is showing, not under a node in focus.
  */
 export function useCanvasCommands({
-  threadId,
+  projectId,
   nodes,
-  targetId,
-  panelId,
+  selectedId,
   canvasShown,
-  createBranch,
+  actions,
+  groupSelection,
+  addNode,
   tidy,
+  undo,
+  redo,
   zoomToFit,
-  togglePanel,
   toggleShortcuts,
-  exportNode,
-  deleteNode,
 }: {
-  threadId: Id<"threads">;
+  projectId: Id<"projects">;
   nodes: Doc<"nodes">[] | undefined;
-  /** The node commands act on: the one in the panel, else the selected one. */
-  targetId: string | null;
-  /** The node open in the side panel, if any. */
-  panelId: string | null;
+  /** The one node selected, if exactly one is. */
+  selectedId: Id<"nodes"> | null;
   canvasShown: boolean;
-  createBranch: (parentId: Id<"nodes">) => void;
+  actions: CanvasActions;
+  /** Groups the selected nodes. Undefined when they can't be grouped. */
+  groupSelection?: () => void;
+  /** Adds a node in the middle of the canvas. */
+  addNode: (type: "chat" | "document") => void;
   tidy: () => void;
+  undo: () => void;
+  redo: () => void;
   zoomToFit: () => void;
-  togglePanel: (nodeId: Id<"nodes">) => void;
   toggleShortcuts: () => void;
-  exportNode: (nodeId: string, how: ExportAction) => void;
-  deleteNode: (nodeId: string) => void;
 }) {
   const router = useRouter();
-  const { data: thread } = useAuthedConvexQuery(api.threads.get, { threadId });
-  const removeThread = useMutation(api.threads.remove);
+  const { data: project } = useAuthedConvexQuery(api.projects.get, { projectId });
+  const removeProject = useMutation(api.projects.remove);
+  const exports = useExport();
 
   useCommands("node", () => {
-    const node = canvasShown ? nodes?.find((n) => n._id === targetId) : undefined;
-    if (!node || !nodes) return [];
-    const hasChildren = nodes.some((n) => n.parentId === node._id);
-    const commands: Command[] = [];
-    if (panelId !== node._id) {
-      commands.push({
-        id: "node:open-panel",
-        title: `Open “${node.title}” in panel`,
-        group: "navigation",
-        keywords: ["document", "chat", "edit"],
-        icon: <PanelRightOpen />,
-        shortcut: "toggle-panel",
-        run: () => togglePanel(node._id),
-      });
+    if (!canvasShown) return [];
+    if (groupSelection) {
+      return [
+        { id: "node:group", title: "Group selection", keywords: ["box", "together"], icon: <Group />, shortcut: "group", run: groupSelection },
+      ] satisfies Command[];
     }
-    commands.push(
+    const node = nodes?.find((n) => n._id === selectedId);
+    if (!node) return [];
+    if (node.data.type === "group") {
+      const boxed = node.data.look === "box";
+      return [
+        {
+          id: "group:look",
+          title: boxed ? "Show group as a card" : "Show group as a box",
+          keywords: ["look", "frame"],
+          icon: <Group />,
+          run: () => actions.setLook(node._id, boxed ? "loose" : "box"),
+        },
+        { id: "group:ungroup", title: "Ungroup", keywords: ["split"], icon: <Ungroup />, shortcut: "ungroup", run: () => actions.ungroup(node._id) },
+        { id: "group:delete", title: "Delete group and nodes", keywords: ["remove"], icon: <Trash2 />, run: () => actions.remove([node._id]) },
+      ] satisfies Command[];
+    }
+    return [
+      {
+        id: "node:focus",
+        title: `Focus “${node.title}”`,
+        group: "navigation",
+        keywords: ["open", "full screen", "expand"],
+        icon: <Maximize2 />,
+        shortcut: "focus-node",
+        run: () => actions.focus(node._id),
+      },
       {
         id: "node:copy",
         title: "Copy node as markdown",
         keywords: ["export", "clipboard"],
         icon: <Copy />,
-        run: () => exportNode(node._id, "copy"),
+        run: () => void exports.copyNode(node._id),
       },
       {
         id: "node:download",
         title: "Download node",
         keywords: ["export", "markdown", "file"],
         icon: <Download />,
-        run: () => exportNode(node._id, "download"),
+        run: () => void exports.downloadNode(node._id, node.title),
       },
-    );
-    if (hasChildren) {
-      commands.push({
-        id: "node:download-branch",
-        title: "Download node with branches",
-        keywords: ["export", "markdown", "file", "subtree"],
-        icon: <FolderDown />,
-        run: () => exportNode(node._id, "branch"),
-      });
-    }
-    // Like its menu: only a node with nothing under it, and never the root.
-    if (!hasChildren && node.parentId) {
-      commands.push({
+      {
         id: "node:delete",
         title: "Delete node",
         keywords: ["remove"],
         icon: <Trash2 />,
-        confirm: {
-          title: `Delete “${node.title}”?`,
-          description: "Its document and chat are deleted too. This can't be undone.",
-          action: "Delete",
-        },
-        run: () => deleteNode(node._id),
-      });
-    }
-    return commands;
+        run: () => actions.remove([node._id]),
+      },
+    ] satisfies Command[];
   });
 
   useCommands("canvas", () => {
-    if (!canvasShown || !nodes) return [];
-    const root = nodes.find((n) => n.parentId === null);
-    const target = nodes.find((n) => n._id === targetId);
-    const parent = target ?? root;
-    const name = thread?.name || "Untitled";
-    const commands: Command[] = [];
-    if (parent) {
-      commands.push({
-        id: "canvas:add-branch",
-        title: target ? `Add branch to “${target.title}”` : "Add branch",
-        keywords: ["new", "child", "node"],
-        icon: <BranchNodeIcon />,
-        shortcut: "add-branch",
-        run: () => createBranch(parent._id),
-      });
-    }
-    if (target?.parentId) {
-      const siblingOf = target.parentId;
-      commands.push({
-        id: "canvas:add-sibling",
-        title: "Add sibling",
-        keywords: ["new", "node", "next"],
-        icon: <BranchNodeIcon />,
-        shortcut: "add-sibling",
-        run: () => createBranch(siblingOf),
-      });
-    }
-    commands.push(
+    if (!canvasShown) return [];
+    const name = project?.name || "Untitled";
+    const ChatIcon = NODE_META.chat.icon;
+    const DocumentIcon = NODE_META.document.icon;
+    return [
+      {
+        id: "canvas:new-chat",
+        title: "New chat",
+        keywords: ["add", "node", "ask", "ai"],
+        icon: <ChatIcon />,
+        shortcut: "new-chat",
+        run: () => addNode("chat"),
+      },
+      {
+        id: "canvas:new-document",
+        title: "New document",
+        keywords: ["add", "node", "write", "notes"],
+        icon: <DocumentIcon />,
+        shortcut: "new-document",
+        run: () => addNode("document"),
+      },
       { id: "canvas:tidy", title: "Tidy up", keywords: ["layout", "arrange"], icon: <Sparkles />, shortcut: "tidy", run: tidy },
+      { id: "canvas:undo", title: "Undo", keywords: ["back", "revert"], icon: <Undo2 />, shortcut: "undo", run: undo },
+      { id: "canvas:redo", title: "Redo", keywords: ["again"], icon: <Redo2 />, shortcut: "redo", run: redo },
       { id: "canvas:fit", title: "Zoom to fit", keywords: ["view", "all", "center"], icon: <Maximize />, run: zoomToFit },
       {
         id: "canvas:download",
         title: "Download project",
         keywords: ["export", "markdown", "file"],
         icon: <Download />,
-        run: () => root && downloadMarkdown(markdownFileName(name), branchMarkdown(nodes, root._id)),
+        run: () => void exports.downloadProject(projectId, name),
       },
       {
         id: "canvas:shortcuts",
@@ -170,10 +165,9 @@ export function useCanvasCommands({
         },
         run: () => {
           router.push(routes.home);
-          removeThread({ threadId }).catch((err) => handleError(err, "Failed to delete project"));
+          removeProject({ projectId }).catch((err) => handleError(err, "Failed to delete project"));
         },
       },
-    );
-    return commands;
+    ] satisfies Command[];
   });
 }
