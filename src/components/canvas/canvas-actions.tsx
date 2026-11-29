@@ -14,7 +14,11 @@ export type CanvasActions = {
   rename: (nodeId: Id<"nodes">, title: string) => void;
   /** Saves a card's new size, and where it is if a top or left edge moved. */
   resize: (nodeId: Id<"nodes">, size: NodeSize, position: { x: number; y: number }) => void;
+  /** Deletes nodes; a group goes with its members. */
   remove: (nodeIds: Id<"nodes">[]) => void;
+  setLook: (groupId: Id<"nodes">, look: "loose" | "box") => void;
+  /** Removes the group, keeping its members. */
+  ungroup: (groupId: Id<"nodes">) => void;
 };
 
 const CanvasActionsContext = createContext<CanvasActions | null>(null);

@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useMutation } from "convex/react";
-import { Keyboard, Maximize, Maximize2, Trash2 } from "lucide-react";
+import { Group, Keyboard, Maximize, Maximize2, Trash2, Ungroup } from "lucide-react";
 import type { Doc, Id } from "@convex/dataModel";
 import { api } from "@convex/api";
 import { useCommands } from "@/lib/commands/registry";
@@ -25,6 +25,7 @@ export function useCanvasCommands({
   selectedId,
   canvasShown,
   actions,
+  groupSelection,
   addNode,
   zoomToFit,
   toggleShortcuts,
@@ -35,6 +36,8 @@ export function useCanvasCommands({
   selectedId: Id<"nodes"> | null;
   canvasShown: boolean;
   actions: CanvasActions;
+  /** Groups the selected nodes. Undefined when they can't be grouped. */
+  groupSelection?: () => void;
   /** Adds a node in the middle of the canvas. */
   addNode: (type: "chat" | "document") => void;
   zoomToFit: () => void;
@@ -45,8 +48,28 @@ export function useCanvasCommands({
   const removeProject = useMutation(api.projects.remove);
 
   useCommands("node", () => {
-    const node = canvasShown ? nodes?.find((n) => n._id === selectedId) : undefined;
+    if (!canvasShown) return [];
+    if (groupSelection) {
+      return [
+        { id: "node:group", title: "Group selection", keywords: ["box", "together"], icon: <Group />, shortcut: "group", run: groupSelection },
+      ] satisfies Command[];
+    }
+    const node = nodes?.find((n) => n._id === selectedId);
     if (!node) return [];
+    if (node.data.type === "group") {
+      const boxed = node.data.look === "box";
+      return [
+        {
+          id: "group:look",
+          title: boxed ? "Show group as a card" : "Show group as a box",
+          keywords: ["look", "frame"],
+          icon: <Group />,
+          run: () => actions.setLook(node._id, boxed ? "loose" : "box"),
+        },
+        { id: "group:ungroup", title: "Ungroup", keywords: ["split"], icon: <Ungroup />, shortcut: "ungroup", run: () => actions.ungroup(node._id) },
+        { id: "group:delete", title: "Delete group and nodes", keywords: ["remove"], icon: <Trash2 />, run: () => actions.remove([node._id]) },
+      ] satisfies Command[];
+    }
     return [
       {
         id: "node:focus",
@@ -54,6 +77,7 @@ export function useCanvasCommands({
         group: "navigation",
         keywords: ["open", "full screen", "expand"],
         icon: <Maximize2 />,
+        shortcut: "focus-node",
         run: () => actions.focus(node._id),
       },
       {

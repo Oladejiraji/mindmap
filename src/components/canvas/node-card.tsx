@@ -1,8 +1,7 @@
 "use client";
 
 import { memo } from "react";
-import { Handle, NodeResizer, Position, type Node as FlowNode, type NodeProps } from "@xyflow/react";
-import type { Doc } from "@convex/dataModel";
+import { Handle, NodeResizer, Position, type NodeProps } from "@xyflow/react";
 import { Maximize2 } from "lucide-react";
 import { RenderIf } from "@/components/shared/render-if";
 import { Kbd } from "@/components/ui/kbd";
@@ -13,9 +12,7 @@ import { cn } from "@/lib/utils";
 import { useCanvasActions } from "./canvas-actions";
 import { NodeMenu } from "./nodes/node-menu";
 import { NodeTitle } from "./nodes/node-title";
-
-/** A node on the canvas, as React Flow holds it: the node row, nothing derived. */
-export type CardNode = FlowNode<{ node: Doc<"nodes"> }, "card">;
+import type { CardNode } from "./use-flow-nodes";
 
 /** The smallest a card can be resized to: room for its header and a few lines. */
 const MIN_SIZE = { width: 240, height: 160 };

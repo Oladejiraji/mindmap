@@ -11,7 +11,6 @@ import {
   type IsValidConnection,
   type NodeTypes,
   type OnConnectEnd,
-  type OnNodeDrag,
   type OnSelectionChangeFunc,
   type Viewport,
   type XYPosition,
@@ -32,10 +31,12 @@ import { useAuthedConvexQuery } from "@/lib/use-authed-query";
 import { CanvasActionsProvider, type CanvasActions } from "./canvas-actions";
 import { CanvasShortcuts } from "./canvas-shortcuts";
 import { FocusView } from "./focus-view";
-import { NodeCard, type CardNode } from "./node-card";
+import { GroupCard } from "./group-card";
+import { NodeCard } from "./node-card";
+import { useCanvasDrag } from "./use-canvas-drag";
 import { useCanvasCommands } from "./use-canvas-commands";
 import { useCanvasKeys } from "./use-canvas-keys";
-import { useFlowNodes } from "./use-flow-nodes";
+import { useFlowNodes, type CanvasNode } from "./use-flow-nodes";
 import { ZoomControls } from "./zoom-controls";
 
 /*
@@ -45,7 +46,7 @@ import { ZoomControls } from "./zoom-controls";
  * up on its own.
  */
 
-const nodeTypes: NodeTypes = { card: NodeCard };
+const nodeTypes: NodeTypes = { card: NodeCard, group: GroupCard };
 
 /** The types you add by hand. */
 type NewNodeType = "chat" | "document";
@@ -66,14 +67,17 @@ function Canvas({ projectId }: { projectId: Id<"projects"> }) {
   const { fitView, screenToFlowPosition } = useReactFlow();
   const { data: nodes, isLoading } = useAuthedConvexQuery(api.nodes.list, { projectId });
   const { data: edges } = useAuthedConvexQuery(api.edges.list, { projectId });
-  const { flowNodes, onNodesChange } = useFlowNodes(nodes);
+  const { displayed, setFlowNodes, onNodesChange } = useFlowNodes(nodes);
   const createNode = useMutation(api.nodes.create);
   const connectNodes = useMutation(api.edges.connect);
-  const moveNodes = useMutation(api.nodes.move);
   const resizeNode = useMutation(api.nodes.resize);
   const renameNode = useMutation(api.nodes.rename);
   const removeNodes = useMutation(api.nodes.remove);
-  const [selectedId, setSelectedId] = useState<Id<"nodes"> | null>(null);
+  const createGroup = useMutation(api.groups.create);
+  const ungroupNodes = useMutation(api.groups.ungroup);
+  const setGroupLook = useMutation(api.groups.setLook);
+  const [selectedIds, setSelectedIds] = useState<Id<"nodes">[]>([]);
+  const selectedId = selectedIds.length === 1 ? selectedIds[0] : null;
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   // Where the pointer last was over the canvas, on screen: where C and D add a node.
   const pointerRef = useRef<{ x: number; y: number } | null>(null);
@@ -102,8 +106,29 @@ function Canvas({ projectId }: { projectId: Id<"projects"> }) {
       remove: (nodeIds) => {
         removeNodes({ nodeIds }).catch((err) => handleError(err, "Failed to delete"));
       },
+      setLook: (groupId, look) => {
+        setGroupLook({ groupId, look }).catch((err) => handleError(err, "Couldn't change the group"));
+      },
+      ungroup: (groupId) => {
+        ungroupNodes({ groupId }).catch((err) => handleError(err, "Couldn't ungroup"));
+      },
     }),
-    [router, projectId, renameNode, resizeNode, removeNodes],
+    [router, projectId, renameNode, resizeNode, removeNodes, setGroupLook, ungroupNodes],
+  );
+
+  // ⌘G: the selected nodes (two or more, none of them groups) as a group.
+  const groupable = useMemo(() => {
+    const picked = (nodes ?? []).filter((n) => selectedIds.includes(n._id));
+    return picked.length >= 2 && picked.every((n) => n.data.type !== "group") ? picked.map((n) => n._id) : null;
+  }, [nodes, selectedIds]);
+  const groupSelection = useCallback(() => {
+    if (!groupable) return;
+    createGroup({ nodeIds: groupable }).catch((err) => handleError(err, "Couldn't group those"));
+  }, [groupable, createGroup]);
+  // ⇧⌘G: the selected group, ungrouped.
+  const selectedGroup = useMemo(
+    () => nodes?.find((n) => n._id === selectedId && n.data.type === "group")?._id ?? null,
+    [nodes, selectedId],
   );
 
   /**
@@ -179,18 +204,10 @@ function Canvas({ projectId }: { projectId: Id<"projects"> }) {
     [createNode, projectId, screenToFlowPosition],
   );
 
-  // Saves where everything dragged was dropped (one node, or a selection).
-  const onNodeDragStop: OnNodeDrag<CardNode> = useCallback(
-    (_event, _node, dragged) => {
-      moveNodes({
-        moves: dragged.map((n) => ({ nodeId: n.data.node._id, position: n.position })),
-      }).catch((err) => handleError(err, "Failed to save position"));
-    },
-    [moveNodes],
-  );
+  const { onNodeDragStart, onNodeDrag, onNodeDragStop } = useCanvasDrag(setFlowNodes);
 
-  const onSelectionChange: OnSelectionChangeFunc<CardNode> = useCallback(({ nodes: selected }) => {
-    setSelectedId(selected.length === 1 ? selected[0].data.node._id : null);
+  const onSelectionChange: OnSelectionChangeFunc<CanvasNode> = useCallback(({ nodes: selected }) => {
+    setSelectedIds(selected.map((n) => n.data.node._id));
   }, []);
 
   const zoomToFit = useCallback(
@@ -220,6 +237,8 @@ function Canvas({ projectId }: { projectId: Id<"projects"> }) {
     onNewChat: newChat,
     onNewDocument: newDocument,
     onFocusSelected: focusSelected,
+    onGroup: groupable ? groupSelection : undefined,
+    onUngroup: selectedGroup ? () => actions.ungroup(selectedGroup) : undefined,
     onToggleHelp: toggleShortcuts,
   });
   useCanvasCommands({
@@ -228,6 +247,7 @@ function Canvas({ projectId }: { projectId: Id<"projects"> }) {
     selectedId,
     canvasShown,
     actions,
+    groupSelection: groupable ? groupSelection : undefined,
     addNode: (type) => addNode(type, "middle"),
     zoomToFit,
     toggleShortcuts,
@@ -248,10 +268,12 @@ function Canvas({ projectId }: { projectId: Id<"projects"> }) {
       <CanvasActionsProvider value={actions}>
         {/* The canvas stays mounted under a node in focus, so zoom and pan survive. */}
         <div inert={!!focused} className="absolute inset-0">
-          <ReactFlow<CardNode>
-            nodes={flowNodes}
+          <ReactFlow<CanvasNode>
+            nodes={displayed}
             edges={flowEdges}
             onNodesChange={onNodesChange}
+            onNodeDragStart={onNodeDragStart}
+            onNodeDrag={onNodeDrag}
             onNodeDragStop={onNodeDragStop}
             onSelectionChange={onSelectionChange}
             onConnect={onConnect}

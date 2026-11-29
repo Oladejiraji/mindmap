@@ -174,6 +174,18 @@ export const SHORTCUTS = [
         hint: "Add a document where the pointer is.",
       },
       {
+        id: "group",
+        combo: ["⌘", "G"],
+        label: "Group",
+        hint: "Group the selected nodes.",
+      },
+      {
+        id: "ungroup",
+        combo: ["⇧", "⌘", "G"],
+        label: "Ungroup",
+        hint: "Ungroup the selected group, keeping its nodes.",
+      },
+      {
         id: "focus-node",
         combo: ["↵"],
         label: "Focus",
