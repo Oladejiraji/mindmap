@@ -1,21 +1,21 @@
 "use client";
 
-import { useMemo, type ReactNode } from "react";
-import { useMutation } from "convex/react";
+import type { ReactNode } from "react";
 import type { Id } from "@convex/dataModel";
 import { api } from "@convex/api";
 import { useAuthedConvexQuery } from "@/lib/use-authed-query";
-import { handleError } from "@/lib/handle-error";
 import { markdownToPlainText } from "@/lib/markdown";
 import { RenderIf } from "@/components/shared/render-if";
 import { ConversationSkeleton } from "./conversation-skeleton";
 import { MessageItem } from "./message-item";
 
 /*
- * One node's conversation: its messages, with what each reply came with
- * (a suggested edit, Try again when it failed). Every chat renders
- * messages through this, so they all show the same things. The chat
- * around it (panel, Chat view) owns the layout, scrolling and composer.
+ * One node's conversation: its messages, with what each reply came with.
+ * Every chat renders messages through this, so they all show the same
+ * things. The chat around it (a card, focus) owns the layout, scrolling
+ * and composer.
+ * TODO(canvas-graph step 3): Try again on a failed reply, and step 4:
+ * the suggestion a reply made.
  */
 export function NodeConversation({
   nodeId,
@@ -46,15 +46,6 @@ export function NodeConversation({
   live?: boolean;
 }) {
   const { data: messages, isLoading } = useAuthedConvexQuery(api.messages.listByNode, { nodeId });
-  const { data: proposalList } = useAuthedConvexQuery(api.proposals.listByNode, { nodeId });
-  const proposals = useMemo(
-    () => new Map((proposalList ?? []).map((p) => [p.messageId as string, p])),
-    [proposalList],
-  );
-  const retryReply = useMutation(api.chat.retry);
-  const retry = () => {
-    retryReply({ nodeId }).catch((err) => handleError(err, "Couldn't try again"));
-  };
 
   if (isLoading) return loading;
   if (!messages?.length) return empty;
@@ -62,13 +53,9 @@ export function NodeConversation({
   const item = (message: (typeof messages)[number], i: number) => (
     <MessageItem
       key={message._id}
-      nodeId={nodeId}
       message={message}
-      proposal={proposals.get(message._id)}
       priorMessages={i}
       parentNotes={parentNotes}
-      // Only the last reply can be tried again.
-      onRetry={i === messages.length - 1 ? retry : undefined}
       onBranch={onBranch}
     />
   );

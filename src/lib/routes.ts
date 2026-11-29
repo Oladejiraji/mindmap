@@ -18,10 +18,15 @@ export const routes = {
   signIn: "/sign-in",
   signUp: "/sign-up",
   signOut: "/sign-out",
-  thread: (threadId: string) => `/t/${threadId}`,
-  // Nodes open as a side panel over their project, not as their own page.
-  node: (threadId: string, nodeId: Id<"nodes">) => `/t/${threadId}?panel=${nodeId}`,
+  project: (projectId: Id<"projects">) => `/p/${projectId}`,
+  // A node in focus takes over the project's page; the canvas is under it.
+  focus: (projectId: Id<"projects">, nodeId: Id<"nodes">) => `/p/${projectId}?focus=${nodeId}`,
 } as const;
+
+/** The project a path is in, if it's a project page. */
+export function projectIdFromPath(pathname: string): Id<"projects"> | undefined {
+  return /^\/p\/([^/?]+)/.exec(pathname)?.[1] as Id<"projects"> | undefined;
+}
 
 // Paths where a client-side auth-error redirect should be a no-op
 // (they're the auth flow itself, redirecting into them would loop or

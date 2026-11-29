@@ -15,7 +15,7 @@ import { routes } from "@/lib/routes";
 import { prefetchPage } from "@/lib/prefetch";
 import { cn } from "@/lib/utils";
 import { RenderIf } from "@/components/shared/render-if";
-import { renameThreadOptimistic, reorderTabsOptimistic, togglePinOptimistic } from "@/lib/optimistic";
+import { renameProjectOptimistic, reorderTabsOptimistic, togglePinOptimistic } from "@/lib/optimistic";
 import { Tab, pinnedTabBox, tabBox, type TabData } from "./tab";
 import { TabSurface, useTabSurface } from "./tab-surface";
 import { TabSearch } from "./tab-search";
@@ -51,25 +51,25 @@ export function TabStrip({ initialTabs }: { initialTabs?: OpenTabs }) {
   const openTabs = liveTabs ?? initialTabs;
   const reorderTabs = useMutation(api.tabs.reorder).withOptimisticUpdate(reorderTabsOptimistic);
   const { close: closeById, reopenLast } = useCloseTab(openTabs);
-  const close = (thread: Doc<"threads">) => closeById(thread._id);
+  const close = (project: Doc<"projects">) => closeById(project._id);
 
   const togglePin = useMutation(api.tabs.togglePin).withOptimisticUpdate(togglePinOptimistic);
-  const renameThread = useMutation(api.threads.rename).withOptimisticUpdate(
-    renameThreadOptimistic,
+  const renameProject = useMutation(api.projects.rename).withOptimisticUpdate(
+    renameProjectOptimistic,
   );
   // The tab being renamed (double-click the active tab).
-  const [editingId, setEditingId] = useState<Id<"threads"> | null>(null);
+  const [editingId, setEditingId] = useState<Id<"projects"> | null>(null);
 
   // While dragging, the order lives here; on release it's saved, and the
   // optimistic update keeps it in place until the server agrees.
-  const [dragOrder, setDragOrder] = useState<Id<"threads">[] | null>(null);
-  const serverOrder = (openTabs ?? []).map(({ thread }) => thread._id);
+  const [dragOrder, setDragOrder] = useState<Id<"projects">[] | null>(null);
+  const serverOrder = (openTabs ?? []).map(({ project }) => project._id);
   const order = dragOrder ?? serverOrder;
   const byId = new Map(
-    (openTabs ?? []).map((t) => [t.thread._id as string, t]),
+    (openTabs ?? []).map((t) => [t.project._id as string, t]),
   );
   const tabs = order.flatMap(
-    (id): (TabData & { path: string; thread: Doc<"threads">; pinned: boolean })[] => {
+    (id): (TabData & { path: string; project: Doc<"projects">; pinned: boolean })[] => {
       const open = byId.get(id);
       return open
         ? [
@@ -77,9 +77,9 @@ export function TabStrip({ initialTabs }: { initialTabs?: OpenTabs }) {
               // The tab links back to where you last were in the project;
               // `path` (no query) is what's matched against the page.
               href: tabHref(open),
-              path: routes.thread(id),
-              title: open.thread.name || "Untitled",
-              thread: open.thread,
+              path: routes.project(id),
+              title: open.project.name || "Untitled",
+              project: open.project,
               pinned: open.pinned,
             },
           ]
@@ -87,20 +87,20 @@ export function TabStrip({ initialTabs }: { initialTabs?: OpenTabs }) {
     },
   );
   // Dragging can't move a tab across the pinned / unpinned boundary.
-  const keepPinnedFirst = (ids: Id<"threads">[]) => [
+  const keepPinnedFirst = (ids: Id<"projects">[]) => [
     ...ids.filter((id) => byId.get(id)?.pinned),
     ...ids.filter((id) => !byId.get(id)?.pinned),
   ];
   const activeIndex = tabs.findIndex((t) => t.path === pathname);
-  const activeId = tabs[activeIndex]?.thread._id as string | undefined;
+  const activeId = tabs[activeIndex]?.project._id as string | undefined;
 
   const unread = useUnreadTabs(tabs, activeId);
   const onNewProject = pathname === routes.newProject;
   // + remembers the tab it was opened from (?from=), so closing "New
   // project" goes back there, like a browser.
-  const activeThread = tabs[activeIndex]?.thread;
-  const newProjectHref = activeThread
-    ? `${routes.newProject}?from=${activeThread._id}`
+  const activeProject = tabs[activeIndex]?.project;
+  const newProjectHref = activeProject
+    ? `${routes.newProject}?from=${activeProject._id}`
     : routes.newProject;
   // New project is ready before +, ⌥T or a double-click opens it, so its
   // skeleton doesn't show on the way. Syncing with the router's cache.
@@ -108,7 +108,7 @@ export function TabStrip({ initialTabs }: { initialTabs?: OpenTabs }) {
   // Back to the tab it was opened from, else the last tab, else Home.
   const closeNewProject = () => {
     const from = new URLSearchParams(window.location.search).get("from");
-    const back = tabs.find((t) => t.thread._id === from) ?? tabs.at(-1);
+    const back = tabs.find((t) => t.project._id === from) ?? tabs.at(-1);
     router.push(back?.href ?? routes.home);
   };
 
@@ -128,15 +128,15 @@ export function TabStrip({ initialTabs }: { initialTabs?: OpenTabs }) {
     newProject: () => router.push(newProjectHref),
     closeCurrent: () => {
       if (onNewProject) closeNewProject();
-      else if (activeThread && !tabs[activeIndex]?.pinned) void close(activeThread);
+      else if (activeProject && !tabs[activeIndex]?.pinned) void close(activeProject);
     },
     reopenClosed: () => void reopenLast(),
     openSearch: () => setSearchOpen(true),
   };
   useTabShortcuts(tabActions);
   useTabCommands(tabActions, {
-    canClose: onNewProject || (!!activeThread && !tabs[activeIndex]?.pinned),
-    renameCurrent: activeThread ? () => setEditingId(activeThread._id) : undefined,
+    canClose: onNewProject || (!!activeProject && !tabs[activeIndex]?.pinned),
+    renameCurrent: activeProject ? () => setEditingId(activeProject._id) : undefined,
   });
 
   // Keyboard focus inside the strip: only one tab is in the Tab order (the
@@ -151,9 +151,9 @@ export function TabStrip({ initialTabs }: { initialTabs?: OpenTabs }) {
     else if (e.key === "ArrowLeft") focusAt(i - 1);
     else if (e.key === "Home") focusAt(0);
     else if (e.key === "End") focusAt(links.length - 1);
-    else if (e.key === "F2" && tab) setEditingId(tab.thread._id);
+    else if (e.key === "F2" && tab) setEditingId(tab.project._id);
     else if ((e.key === "Delete" || e.key === "Backspace") && tab && !tab.pinned) {
-      void close(tab.thread);
+      void close(tab.project);
       focusAt(i < links.length - 1 ? i + 1 : i - 1);
     } else return;
     e.preventDefault();
@@ -161,7 +161,7 @@ export function TabStrip({ initialTabs }: { initialTabs?: OpenTabs }) {
 
   const saveOrder = () => {
     if (dragOrder && dragOrder.join() !== serverOrder.join()) {
-      reorderTabs({ threadIds: dragOrder }).catch((err) =>
+      reorderTabs({ projectIds: dragOrder }).catch((err) =>
         handleError(err, "Couldn't move the tab"),
       );
     }
@@ -195,7 +195,7 @@ export function TabStrip({ initialTabs }: { initialTabs?: OpenTabs }) {
         <TabSearch
           tabs={tabs}
           activeHref={pathname}
-          onClose={(thread) => void close(thread)}
+          onClose={(project) => void close(project)}
           open={searchOpen}
           onOpenChange={setSearchOpen}
         />
@@ -225,12 +225,12 @@ export function TabStrip({ initialTabs }: { initialTabs?: OpenTabs }) {
           >
             {tabs.map((tab, i) => {
               const active = i === activeIndex;
-              const editing = editingId === tab.thread._id;
+              const editing = editingId === tab.project._id;
               return (
                 <Reorder.Item
                   as="div"
                   key={tab.path}
-                  value={tab.thread._id}
+                  value={tab.project._id}
                   // No dragging while typing a new name.
                   dragListener={!editing}
                   ref={active ? revealActive : undefined}
@@ -238,7 +238,7 @@ export function TabStrip({ initialTabs }: { initialTabs?: OpenTabs }) {
                   data-tab-active={active || undefined}
                   onPointerDown={() => {
                     dragged.current = false;
-                    setPressedId(tab.thread._id);
+                    setPressedId(tab.project._id);
                   }}
                   onPointerUp={() => !draggingId && setPressedId(null)}
                   onDragStart={(e) => {
@@ -250,7 +250,7 @@ export function TabStrip({ initialTabs }: { initialTabs?: OpenTabs }) {
                     draggedBox.current = box;
                     if (box) startFollowing(box);
                     if (!active) router.push(tab.href);
-                    setDraggingId(tab.thread._id);
+                    setDraggingId(tab.project._id);
                     setDragOrder(order);
                   }}
                   onDrag={() => following.current && place("jump")}
@@ -270,7 +270,7 @@ export function TabStrip({ initialTabs }: { initialTabs?: OpenTabs }) {
                   // ref here from the start, Motion watches the strip's size
                   // and shifts every tab when it changes (e.g. the side panel
                   // opening), leaving them squished.
-                  dragConstraints={pressedId === tab.thread._id ? scrollerRef : undefined}
+                  dragConstraints={pressedId === tab.project._id ? scrollerRef : undefined}
                   dragElastic={0}
                   dragTransition={{ bounceStiffness: 500, bounceDamping: 40 }}
                   // Tabs making room move with the same spring.
@@ -292,23 +292,23 @@ export function TabStrip({ initialTabs }: { initialTabs?: OpenTabs }) {
                     active={active}
                     focusable={active || (activeIndex < 0 && !onNewProject && i === 0)}
                     divider={i > 0 && !active && i - 1 !== activeIndex}
-                    onClose={() => void close(tab.thread)}
+                    onClose={() => void close(tab.project)}
                     onClick={(e) => dragged.current && e.preventDefault()}
                     editing={editing}
                     pinned={tab.pinned}
-                    replying={(tab.thread.replying ?? 0) > 0}
-                    unread={!active && unread.has(tab.thread._id)}
-                    dragging={draggingId === tab.thread._id}
+                    replying={(tab.project.replying ?? 0) > 0}
+                    unread={!active && unread.has(tab.project._id)}
+                    dragging={draggingId === tab.project._id}
                     onTogglePin={() =>
-                      togglePin({ threadId: tab.thread._id }).catch((err) =>
+                      togglePin({ projectId: tab.project._id }).catch((err) =>
                         handleError(err, "Couldn't pin the tab"),
                       )
                     }
                     onEditingChange={(on) =>
-                      setEditingId(on ? tab.thread._id : null)
+                      setEditingId(on ? tab.project._id : null)
                     }
                     onRename={(name) =>
-                      renameThread({ threadId: tab.thread._id, name }).catch(
+                      renameProject({ projectId: tab.project._id, name }).catch(
                         (err) =>
                           handleError(err, "Couldn't rename the project"),
                       )

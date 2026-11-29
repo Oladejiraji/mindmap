@@ -4,7 +4,6 @@ import { useEffect, useId, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { Dialog } from "@base-ui/react/dialog";
 import { Search } from "lucide-react";
-import type { Id } from "@convex/dataModel";
 import { api } from "@convex/api";
 import {
   collectCommands,
@@ -15,7 +14,7 @@ import {
 import { paletteGroups, type PaletteItem, type SearchResults } from "@/lib/commands/palette-items";
 import type { Command } from "@/lib/commands/types";
 import { useAuthedConvexQuery } from "@/lib/use-authed-query";
-import { routes } from "@/lib/routes";
+import { projectIdFromPath, routes } from "@/lib/routes";
 import { useElementHeight } from "@/hooks/use-element-height";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { RenderIf } from "@/components/shared/render-if";
@@ -74,13 +73,13 @@ export function CommandPalette() {
   }
 
   const text = query.trim();
-  const threadId = /^\/t\/([^/?]+)/.exec(pathname)?.[1] as Id<"threads"> | undefined;
+  const projectId = projectIdFromPath(pathname);
   const { data: found } = useAuthedConvexQuery(
     api.search.search,
-    open && text ? { query: text, ...(threadId && { threadId }) } : "skip",
+    open && text ? { query: text, ...(projectId && { projectId }) } : "skip",
   );
   if (found && found !== shown?.results) setShown({ query: text, results: found });
-  const { data: projects } = useAuthedConvexQuery(api.threads.list, open ? {} : "skip");
+  const { data: projects } = useAuthedConvexQuery(api.projects.list, open ? {} : "skip");
 
   // Read now, not kept: each source returns what applies to its latest state.
   const commands = open ? collectCommands(sources) : [];
@@ -109,9 +108,9 @@ export function CommandPalette() {
         else item.command.run();
         return;
       case "node":
-        return router.push(`${routes.node(item.node.threadId, item.node._id)}&tab=content`);
+        return router.push(routes.focus(item.node.projectId, item.node._id));
       case "project":
-        return router.push(routes.thread(item.project._id));
+        return router.push(routes.project(item.project._id));
       case "start-chat":
         return router.push(`${routes.newProject}?name=${encodeURIComponent(item.text)}`);
     }

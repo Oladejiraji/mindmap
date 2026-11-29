@@ -6,7 +6,7 @@ import { useMutation } from "convex/react";
 import { toast } from "sonner";
 import { api } from "@convex/api";
 import { handleError } from "@/lib/handle-error";
-import { renameThreadOptimistic, togglePinOptimistic } from "@/lib/optimistic";
+import { renameProjectOptimistic, togglePinOptimistic } from "@/lib/optimistic";
 import { useAuthedConvexQuery } from "@/lib/use-authed-query";
 import { routes } from "@/lib/routes";
 import { useSidebar } from "@/components/ui/sidebar";
@@ -34,8 +34,8 @@ export function MobileTabBar({ initialTabs }: { initialTabs?: OpenTabs }) {
   const { data: liveTabs } = useAuthedConvexQuery(api.tabs.list, {});
   const tabs = liveTabs ?? initialTabs;
   const onNewProject = pathname === routes.newProject;
-  const activeTab = tabs?.find((t) => routes.thread(t.thread._id) === pathname);
-  const activeId = activeTab?.thread._id;
+  const activeTab = tabs?.find((t) => routes.project(t.project._id) === pathname);
+  const activeId = activeTab?.project._id;
   // The page a switcher card is taking you to, until the address gets
   // there: the title shows it from the tap, not the old page's.
   const [goingTo, setGoingTo] = useState<string | null>(null);
@@ -44,7 +44,7 @@ export function MobileTabBar({ initialTabs }: { initialTabs?: OpenTabs }) {
   const title =
     shownPath === routes.newProject
       ? "New project"
-      : tabs?.find((t) => routes.thread(t.thread._id) === shownPath)?.thread.name || undefined;
+      : tabs?.find((t) => routes.project(t.project._id) === shownPath)?.project.name || undefined;
   const unread = useUnreadTabs(tabs ?? [], activeId);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   // The switcher gets a history entry of its own, so the phone's back
@@ -67,15 +67,15 @@ export function MobileTabBar({ initialTabs }: { initialTabs?: OpenTabs }) {
     return () => window.removeEventListener("popstate", onBack);
   }, [switcherOpen]);
 
-  const renameThread = useMutation(api.threads.rename).withOptimisticUpdate(renameThreadOptimistic);
+  const renameProject = useMutation(api.projects.rename).withOptimisticUpdate(renameProjectOptimistic);
   const togglePin = useMutation(api.tabs.togglePin).withOptimisticUpdate(togglePinOptimistic);
   const [renaming, setRenaming] = useState(false);
   const canRename = !!activeTab && !goingTo;
   const rename = (name: string) => {
     setRenaming(false);
     const next = name.trim();
-    if (!activeTab || !next || next === activeTab.thread.name) return;
-    renameThread({ threadId: activeTab.thread._id, name: next }).catch((err) =>
+    if (!activeTab || !next || next === activeTab.project.name) return;
+    renameProject({ projectId: activeTab.project._id, name: next }).catch((err) =>
       handleError(err, "Couldn't rename the project"),
     );
   };
@@ -83,22 +83,22 @@ export function MobileTabBar({ initialTabs }: { initialTabs?: OpenTabs }) {
   const cancelled = useRef(false);
 
   // Another tab writing a reply, or with one you haven't seen.
-  const othersReplying = (tabs ?? []).some((t) => t.thread._id !== activeId && (t.thread.replying ?? 0) > 0);
+  const othersReplying = (tabs ?? []).some((t) => t.project._id !== activeId && (t.project.replying ?? 0) > 0);
   const othersUnread = unread.size > 0;
   const { close, restore, reopen } = useCloseTab(tabs);
   const closedTabs = useClosedTabs()
-    .filter((c) => !tabs?.some((t) => t.thread._id === c.thread._id))
+    .filter((c) => !tabs?.some((t) => t.project._id === c.project._id))
     .toReversed()
     .slice(0, 5);
   // Remembers the tab it was opened from, so closing New project goes back there.
   const newProjectHref = activeId ? `${routes.newProject}?from=${activeId}` : routes.newProject;
   // Closing from the switcher offers Undo, which puts the tab back in its place.
   const closeWithUndo = (tab: OpenTabs[number]) => {
-    const order = (tabs ?? []).map((t) => t.thread._id);
-    void close(tab.thread._id);
+    const order = (tabs ?? []).map((t) => t.project._id);
+    void close(tab.project._id);
     // Our primary button rather than Sonner's own, which then doesn't
     // dismiss the toast itself.
-    const id = toast(`Closed ${tab.thread.name || "Untitled"}`, {
+    const id = toast(`Closed ${tab.project.name || "Untitled"}`, {
       action: (
         <Button
           size="sm"
@@ -201,12 +201,12 @@ export function MobileTabBar({ initialTabs }: { initialTabs?: OpenTabs }) {
         newProjectHref={newProjectHref}
         onNavigate={(path) => setGoingTo(path === pathname ? null : path)}
         onRename={(tab, name) =>
-          renameThread({ threadId: tab.thread._id, name }).catch((err) =>
+          renameProject({ projectId: tab.project._id, name }).catch((err) =>
             handleError(err, "Couldn't rename the project"),
           )
         }
         onTogglePin={(tab) =>
-          togglePin({ threadId: tab.thread._id }).catch((err) => handleError(err, "Couldn't pin the tab"))
+          togglePin({ projectId: tab.project._id }).catch((err) => handleError(err, "Couldn't pin the tab"))
         }
       />
     </div>

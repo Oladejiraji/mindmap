@@ -1,12 +1,13 @@
 import { describe, expect, test } from "vitest";
 import { paletteGroups, type SearchResults } from "./palette-items";
+import type { Id } from "@convex/dataModel";
 import type { Command } from "./types";
 
 const command = (title: string): Command => ({ id: title, title, run: () => {} });
 const COMMANDS = [command("Tidy up"), command("Download project")];
-const RECENT = Array.from({ length: 7 }, (_, i) => ({ _id: `p${i}`, name: `Project ${i}` }));
+const RECENT = Array.from({ length: 7 }, (_, i) => ({ _id: `p${i}` as Id<"projects">, name: `Project ${i}` }));
 const FOUND: SearchResults = {
-  nodes: [{ _id: "n1", threadId: "t1", title: "Team plan", project: "Pricing", snippet: null }] as SearchResults["nodes"],
+  nodes: [{ _id: "n1", projectId: "t1", type: "document", title: "Team plan", project: "Pricing", snippet: null }] as SearchResults["nodes"],
   projects: [{ _id: "t1", name: "Pricing" }] as SearchResults["projects"],
 };
 const NOTHING: SearchResults = { nodes: [], projects: [] };

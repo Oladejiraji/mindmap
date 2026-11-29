@@ -19,8 +19,8 @@ import { ProjectRow } from "@/components/project/project-row";
 import { useAuthedConvexQuery } from "@/lib/use-authed-query";
 
 export default function Home() {
-  const { data: threads, isPending } = useAuthedConvexQuery(
-    api.threads.list,
+  const { data: projects, isPending } = useAuthedConvexQuery(
+    api.projects.list,
     {},
   );
   // Where you last were in each project; cards link back there.
@@ -108,13 +108,13 @@ export default function Home() {
                     </div>
                   </div>
                 ))
-              : threads?.map((thread) => (
+              : projects?.map((project) => (
                   <ProjectCard
-                    key={thread._id}
-                    name={thread.name}
-                    threadId={thread._id}
-                    search={views?.[thread._id]}
-                    createdAt={thread._creationTime}
+                    key={project._id}
+                    name={project.name}
+                    projectId={project._id}
+                    focus={views?.[project._id]}
+                    createdAt={project._creationTime}
                   />
                 ))}
           </div>
@@ -141,20 +141,20 @@ export default function Home() {
                     <div className="ml-auto h-3 w-16 animate-pulse rounded bg-background-5" />
                   </div>
                 ))
-              : threads?.map((thread) => (
+              : projects?.map((project) => (
                   <ProjectRow
-                    key={thread._id}
-                    name={thread.name}
-                    threadId={thread._id}
-                    search={views?.[thread._id]}
-                    createdAt={thread._creationTime}
-                    updatedAt={thread.updatedAt}
+                    key={project._id}
+                    name={project.name}
+                    projectId={project._id}
+                    focus={views?.[project._id]}
+                    createdAt={project._creationTime}
+                    updatedAt={project.updatedAt}
                   />
                 ))}
           </div>
         )}
 
-        {!isPending && threads?.length === 0 && (
+        {!isPending && projects?.length === 0 && (
           <div className="flex flex-col items-center pt-24 text-center">
             <CanvasIcon className="size-10 text-fg-disabled" />
             <p className="mt-3 text-body-base text-fg-tertiary">

@@ -10,8 +10,8 @@ import { cn } from "@/lib/utils";
 
 /*
  * Editing a node's document directly on its canvas card. Deliberately bare:
- * no toolbar or menus (markdown shortcuts still work); the side panel has
- * the full editor. Saves as you type and once more when you click away.
+ * no toolbar or menus (markdown shortcuts still work); focus has the full
+ * editor. Saves as you type and once more when you click away.
  */
 export function InlineNodeEditor({
   nodeId,
@@ -25,7 +25,7 @@ export function InlineNodeEditor({
   onBlur: () => void;
   theme?: "light" | "dark";
 }) {
-  const updateContent = useMutation(api.nodes.updateContent);
+  const save = useMutation(api.documents.save);
   const wrapperRef = useRef<HTMLDivElement>(null);
 
   const { editor, flush } = useNodeDocumentEditor({
@@ -33,7 +33,7 @@ export function InlineNodeEditor({
     placeholder: "Start writing…",
     autofocus: "end",
     className: "outline-none",
-    onSave: (content) => updateContent({ nodeId: nodeId as Id<"nodes">, content }),
+    onSave: (content) => save({ nodeId: nodeId as Id<"nodes">, content }),
   });
 
   const flushAndClose = useCallback(() => {

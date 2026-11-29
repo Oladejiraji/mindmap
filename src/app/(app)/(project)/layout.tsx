@@ -1,12 +1,12 @@
 import type { ReactNode } from "react";
 import { cookies } from "next/headers";
 import { api } from "@convex/api";
-import { ThreadShell } from "@/components/thread/thread-shell";
+import { ProjectShell } from "@/components/project/project-shell";
 import { InitialOrgProvider } from "@/components/project/initial-org";
 import { fetchAuthQuery } from "@/lib/auth-server";
 import { requireOnboarded } from "@/lib/require-onboarded";
 
-export default async function ThreadLayout({
+export default async function ProjectLayout({
   children,
 }: {
   children: ReactNode;
@@ -25,9 +25,9 @@ export default async function ThreadLayout({
   const defaultOpen = cookieStore.get("sidebar_state")?.value !== "false";
   return (
     <InitialOrgProvider value={initialOrg}>
-      <ThreadShell defaultOpen={defaultOpen} initialTabs={initialTabs}>
+      <ProjectShell defaultOpen={defaultOpen} initialTabs={initialTabs}>
         {children}
-      </ThreadShell>
+      </ProjectShell>
     </InitialOrgProvider>
   );
 }

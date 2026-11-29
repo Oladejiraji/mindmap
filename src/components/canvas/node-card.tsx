@@ -1,0 +1,59 @@
+"use client";
+
+import { memo } from "react";
+import { Handle, Position, type Node as FlowNode, type NodeProps } from "@xyflow/react";
+import type { Doc } from "@convex/dataModel";
+import { RenderIf } from "@/components/shared/render-if";
+import { nodeMeta } from "@/components/nodes/meta";
+import { NODE_VIEWS } from "@/components/nodes/views";
+import { cn } from "@/lib/utils";
+import { useCanvasActions } from "./canvas-actions";
+import { NodeMenu } from "./nodes/node-menu";
+import { NodeTitle } from "./nodes/node-title";
+
+/** A node on the canvas, as React Flow holds it: the node row, nothing derived. */
+export type CardNode = FlowNode<{ node: Doc<"nodes"> }, "card">;
+
+const handle =
+  "size-3! rounded-full! border-2! border-white! bg-foreground/25! opacity-0 transition-opacity group-hover:opacity-100";
+
+/**
+ * Every node's card: its header (type icon, title, menu) and handles,
+ * with the type's own view as the body. Every node can be a source (right
+ * handle); only types that receive have a left one.
+ */
+export const NodeCard = memo(function NodeCard({ data: { node }, selected }: NodeProps<CardNode>) {
+  const actions = useCanvasActions();
+  const meta = nodeMeta(node);
+  const View = node.data.type === "group" ? null : NODE_VIEWS[node.data.type];
+
+  return (
+    <div
+      className={cn(
+        "group flex size-full flex-col overflow-hidden rounded-3xl bg-white shadow-node",
+        selected && "ring-2 ring-ring",
+      )}
+    >
+      <RenderIf condition={meta.receives}>
+        <Handle type="target" position={Position.Left} className={handle} />
+      </RenderIf>
+
+      <div className="canvas-drag-handle flex h-10 shrink-0 cursor-grab items-center gap-1.5 px-3 active:cursor-grabbing">
+        <meta.icon className="size-4 shrink-0 text-fg-tertiary" />
+        <NodeTitle
+          id={node._id}
+          title={node.title}
+          onRename={(_, title) => actions.rename(node._id, title)}
+          className="text-fg-primary focus-visible:ring-1 focus-visible:ring-ring"
+        />
+        <span className="ml-auto flex shrink-0 items-center">
+          <NodeMenu onFocus={() => actions.focus(node._id)} onDelete={() => actions.remove([node._id])} />
+        </span>
+      </div>
+
+      <div className="nowheel nodrag min-h-0 flex-1 cursor-default">{View && <View node={node} mode="canvas" />}</div>
+
+      <Handle type="source" position={Position.Right} className={handle} />
+    </div>
+  );
+});

@@ -1,9 +1,8 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useMutation } from "convex/react";
-import type { Id } from "@convex/dataModel";
 import { api } from "@convex/api";
 import { handleError } from "@/lib/handle-error";
 import { useAuthedConvexQuery } from "@/lib/use-authed-query";
@@ -15,20 +14,24 @@ import { startersFor } from "./starter-prompts";
 import { useInitialOrg } from "./initial-org";
 
 /*
- * The /new page: your first message starts a project. Sending creates it
- * and opens the canvas, where the reply streams into the root's chat.
+ * The /new page: what you type starts a project, named after it, and
+ * opens its canvas on the chat it starts with.
+ * TODO(canvas-graph step 3): send the message into that chat, so the
+ * reply streams in there.
  */
+
+/** A project's name from what was typed: its first line, cut at a word. */
+const MAX_NAME = 60;
+function nameFrom(text: string): string {
+  const line = text.trim().split("\n")[0].trim();
+  if (line.length <= MAX_NAME) return line;
+  const cut = line.slice(0, MAX_NAME);
+  return `${cut.slice(0, cut.lastIndexOf(" ") > 20 ? cut.lastIndexOf(" ") : MAX_NAME)}…`;
+}
 
 export function NewProjectComposer() {
   const router = useRouter();
-  const createThread = useMutation(api.threads.create);
-  const sendMessage = useMutation(api.chat.send);
-  // If the project was made but the message didn't send, the next try
-  // sends into that project rather than making another.
-  const created = useRef<{
-    threadId: Id<"threads">;
-    rootNodeId: Id<"nodes">;
-  } | null>(null);
+  const createProject = useMutation(api.projects.create);
   // The + menu can hand over text typed into its search (?name=).
   const initial = useSearchParams().get("name") ?? "";
   // Sent: the box waits, busy, until the canvas opens.
@@ -47,13 +50,9 @@ export function NewProjectComposer() {
   // Rejecting keeps the text in the box for another try.
   const start = async (content: string) => {
     try {
-      created.current ??= await createThread({});
-      const { threadId, rootNodeId } = created.current;
-      await sendMessage({ nodeId: rootNodeId, content });
+      const { projectId } = await createProject({ name: nameFrom(content) });
       setLeaving(true);
-      // Land on the canvas with the root's panel open on its chat: the reply
-      // streams in there, and its suggested first document shows under it.
-      router.replace(`${routes.node(threadId, rootNodeId)}&tab=chat`);
+      router.replace(routes.project(projectId));
     } catch (err) {
       handleError(err, "Failed to start chat");
       throw err;

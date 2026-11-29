@@ -16,7 +16,7 @@ type SearchTab = {
   /** The project's path without the saved query, matched against the page. */
   path: string;
   title: string;
-  thread: Doc<"threads">;
+  project: Doc<"projects">;
   pinned: boolean;
 };
 
@@ -34,7 +34,7 @@ export function TabSearch({
 }: {
   tabs: SearchTab[];
   activeHref: string;
-  onClose: (thread: Doc<"threads">) => void;
+  onClose: (project: Doc<"projects">) => void;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
@@ -164,7 +164,7 @@ export function TabSearch({
                     </span>
                     <span className="block text-caption-sm text-fg-tertiary">
                       {formatRelativeTime(
-                        tab.thread.updatedAt ?? tab.thread._creationTime,
+                        tab.project.updatedAt ?? tab.project._creationTime,
                       )}
                     </span>
                   </span>
@@ -174,7 +174,7 @@ export function TabSearch({
                       aria-label={`Close ${tab.title}`}
                       onClick={(e) => {
                         e.stopPropagation();
-                        onClose(tab.thread);
+                        onClose(tab.project);
                       }}
                       className="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md text-fg-tertiary opacity-0 outline-none transition-opacity group-hover/row:opacity-100 hover:bg-transparent-hover hover:text-fg-primary focus-visible:opacity-100"
                     >

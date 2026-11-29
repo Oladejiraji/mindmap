@@ -91,20 +91,6 @@ export const SHORTCUTS = [
         label: "Teams",
         hint: "Go to Teams settings.",
       },
-      {
-        id: "go-chat",
-        combo: ["G", "C"],
-        sequence: true,
-        label: "Chat",
-        hint: "With a node's panel open, go to its chat.",
-      },
-      {
-        id: "go-document",
-        combo: ["G", "D"],
-        sequence: true,
-        label: "Document",
-        hint: "With a node's panel open, go to its document.",
-      },
     ],
   },
   {
@@ -176,46 +162,10 @@ export const SHORTCUTS = [
     group: "Canvas",
     shortcuts: [
       {
-        id: "add-branch",
-        combo: ["Tab"],
-        label: "Add branch",
-        hint: "Add a branch to the selected node (or the root).",
-      },
-      {
-        id: "add-sibling",
-        combo: ["↵"],
-        label: "Add sibling",
-        hint: "Add a sibling next to the selected node.",
-      },
-      {
-        id: "toggle-panel",
-        combo: ["Space"],
-        label: "Open in panel",
-        hint: "Open the selected node in the side panel, or close it.",
-      },
-      {
-        id: "tidy",
-        combo: ["L"],
-        label: "Tidy up",
-        hint: "Lay the map out neatly. Undo from the toast.",
-      },
-      {
         id: "zoom",
         combo: ["+", "−"],
         label: "Zoom",
         hint: "Zoom in or out, or pinch and ⌘-scroll.",
-      },
-      {
-        id: "canvas-shortcuts",
-        combo: ["?"],
-        label: "Shortcuts",
-        hint: "Show or hide the canvas shortcut list.",
-      },
-      {
-        id: "close-panel",
-        combo: ["Esc"],
-        label: "Close panel",
-        hint: "Close the node side panel.",
       },
     ],
   },

@@ -1,0 +1,25 @@
+"use client";
+
+import { createContext, useContext } from "react";
+import type { Id } from "@convex/dataModel";
+
+/**
+ * What a card can ask the canvas to do. Given through context, so card
+ * data stays plain node rows and React Flow only re-renders a card when
+ * its node changes.
+ */
+export type CanvasActions = {
+  focus: (nodeId: Id<"nodes">) => void;
+  rename: (nodeId: Id<"nodes">, title: string) => void;
+  remove: (nodeIds: Id<"nodes">[]) => void;
+};
+
+const CanvasActionsContext = createContext<CanvasActions | null>(null);
+
+export const CanvasActionsProvider = CanvasActionsContext.Provider;
+
+export function useCanvasActions(): CanvasActions {
+  const actions = useContext(CanvasActionsContext);
+  if (!actions) throw new Error("useCanvasActions must be used inside the canvas");
+  return actions;
+}

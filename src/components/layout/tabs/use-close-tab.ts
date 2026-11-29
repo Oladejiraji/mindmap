@@ -28,7 +28,7 @@ const subscribe = (listener: () => void) => {
   listeners.add(listener);
   return () => listeners.delete(listener);
 };
-const forget = (id: string) => closed.filter((t) => t.thread._id !== id);
+const forget = (id: string) => closed.filter((t) => t.project._id !== id);
 
 /** Tabs closed this session, newest last. */
 export function useClosedTabs(): readonly ClosedTab[] {
@@ -45,17 +45,17 @@ export function useCloseTab(tabs: OpenTabs | undefined) {
   const list = tabs ?? [];
 
   /** Closes a tab. Closing the one you're on goes to the next tab (or the previous one at the end), like a browser; with none left, Home. */
-  const close = async (threadId: Id<"threads">) => {
-    const i = list.findIndex((t) => t.thread._id === threadId);
+  const close = async (projectId: Id<"projects">) => {
+    const i = list.findIndex((t) => t.project._id === projectId);
     const tab = list[i];
     if (!tab) return;
-    setClosed([...forget(threadId), tab]);
-    if (pathname === routes.thread(threadId)) {
+    setClosed([...forget(projectId), tab]);
+    if (pathname === routes.project(projectId)) {
       const next = list[i + 1] ?? list[i - 1];
       router.push(next ? tabHref(next) : routes.home);
     }
     try {
-      await closeTab({ threadId });
+      await closeTab({ projectId });
     } catch (err) {
       handleError(err, "Couldn't close the tab");
     }
@@ -65,18 +65,18 @@ export function useCloseTab(tabs: OpenTabs | undefined) {
    * Puts a just-closed tab back where it was, without going to it. `order`
    * is the tab order from before it closed.
    */
-  const restore = (tab: ClosedTab, order: Id<"threads">[]) => {
-    setClosed(forget(tab.thread._id));
-    const at = order.indexOf(tab.thread._id);
+  const restore = (tab: ClosedTab, order: Id<"projects">[]) => {
+    setClosed(forget(tab.project._id));
+    const at = order.indexOf(tab.project._id);
     openTab
       .withOptimisticUpdate((store) => {
         const open = store.getQuery(api.tabs.list, {});
-        if (!open || open.some((t) => t.thread._id === tab.thread._id)) return;
+        if (!open || open.some((t) => t.project._id === tab.project._id)) return;
         store.setQuery(api.tabs.list, {}, [...open.slice(0, at), tab, ...open.slice(at)]);
-      })({ threadId: tab.thread._id })
+      })({ projectId: tab.project._id })
       .catch((err) => handleError(err, "Couldn't reopen the tab"));
     // The server adds it at the end; this puts it back in its place.
-    reorderTabs({ threadIds: order }).catch(() => {});
+    reorderTabs({ projectIds: order }).catch(() => {});
   };
 
   /**
@@ -84,10 +84,14 @@ export function useCloseTab(tabs: OpenTabs | undefined) {
    * tab). False if its project was deleted since.
    */
   const reopen = async (tab: ClosedTab) => {
-    setClosed(forget(tab.thread._id));
-    const search = await convex.query(api.projectViews.get, { threadId: tab.thread._id }).catch(() => null);
-    if (search === null) return false;
-    router.push(tabHref({ ...tab, search }));
+    setClosed(forget(tab.project._id));
+    // Null is a real answer (the canvas); a refusal means the project is gone.
+    const view = await convex.query(api.projectViews.get, { projectId: tab.project._id }).then(
+      (focus) => ({ focus }),
+      () => null,
+    );
+    if (!view) return false;
+    router.push(tabHref({ ...tab, focus: view.focus }));
     return true;
   };
 
@@ -95,8 +99,8 @@ export function useCloseTab(tabs: OpenTabs | undefined) {
   const reopenLast = async () => {
     while (closed.length) {
       const tab = closed.at(-1)!;
-      if (list.some((t) => t.thread._id === tab.thread._id)) {
-        setClosed(forget(tab.thread._id));
+      if (list.some((t) => t.project._id === tab.project._id)) {
+        setClosed(forget(tab.project._id));
         continue;
       }
       if (await reopen(tab)) return;
