@@ -1,10 +1,12 @@
 import { anthropic } from "@ai-sdk/anthropic";
-import { generateText, streamText, type LanguageModelUsage, type ModelMessage } from "ai";
+import { generateText, parsePartialJson, streamText, type LanguageModelUsage, type ModelMessage } from "ai";
 import type { ActionCtx } from "../_generated/server";
 import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { toModelInput, type ModelInput, type PromptContext } from "./context";
 import { CHAT_MODEL, TITLE_MODEL } from "./models";
+import { readSuggestion, type ReadSuggestion } from "./suggestions";
+import { chatTools, PROPOSE_TOOL } from "./tools";
 
 const PATCH_INTERVAL_MS = 100;
 
@@ -12,7 +14,7 @@ const PATCH_INTERVAL_MS = 100;
  * Writes the reply `messageId` in the given node's thread:
  *   1. Reads the prompt context (everything upstream) via an internal query.
  *   2. Streams the model's reply, saving the text every 100ms.
- *   3. Closes the reply with its final text.
+ *   3. Closes the reply with its final text and its suggestion, if any.
  *
  * Every save also says whether the reply was closed meanwhile (the user
  * stopped it, or it timed out). If so, the model call is cancelled and the
@@ -27,38 +29,67 @@ export async function streamAssistantResponse(
   const abort = new AbortController();
   let buffer = "";
   let lastPatch = Date.now();
+  let suggestion: ReadSuggestion | undefined;
   let failed = false;
   let closed = false;
 
   try {
     const context: PromptContext | null = await ctx.runQuery(internal.chat.getContext, { nodeId });
     if (!context) throw new Error("Node not found");
+    // The tool has no execute function, so a tool call ends the reply
+    // (one step) and comes back in `toolCalls` for the user to answer.
     const result = streamText({
       model: anthropic(CHAT_MODEL),
       messages: cachedMessages(toModelInput(context)),
+      tools: chatTools,
       abortSignal: abort.signal,
     });
 
+    // The full stream, not just the text: it also says when the model
+    // starts writing a suggestion, which takes a few seconds after the
+    // text ends. The chat shows the suggestion filling in meanwhile.
+    let drafting = false;
+    // The suggestion's JSON so far, read as it streams for the card.
+    let toolJson = "";
+    let lastDraft = "";
     for await (const part of result.fullStream) {
       if (part.type === "error") throw part.error;
-      if (part.type !== "text-delta") continue;
-      buffer += part.text;
-      if (Date.now() - lastPatch < PATCH_INTERVAL_MS) continue;
-      ({ closed } = await ctx.runMutation(internal.messages.patchStreamingContent, { messageId, content: buffer }));
-      lastPatch = Date.now();
+      if (part.type === "tool-input-start" && part.toolName === PROPOSE_TOOL && !drafting) {
+        drafting = true;
+        ({ closed } = await ctx.runMutation(internal.messages.startDraftingSuggestion, { messageId, content: buffer }));
+        lastPatch = Date.now();
+      } else if (part.type === "tool-input-delta") {
+        toolJson += part.delta;
+        if (Date.now() - lastPatch >= PATCH_INTERVAL_MS) {
+          const draft = await readDraft(toolJson);
+          const key = JSON.stringify(draft);
+          // Only when something shown changed: most chunks are mid-text.
+          if (draft && key !== lastDraft) {
+            lastDraft = key;
+            ({ closed } = await ctx.runMutation(internal.messages.patchDraftSuggestion, { messageId, draft }));
+            lastPatch = Date.now();
+          }
+        }
+      } else if (part.type === "text-delta") {
+        buffer += part.text;
+        if (Date.now() - lastPatch < PATCH_INTERVAL_MS) continue;
+        ({ closed } = await ctx.runMutation(internal.messages.patchStreamingContent, { messageId, content: buffer }));
+        lastPatch = Date.now();
+      }
       if (closed) break;
     }
     if (closed) {
       abort.abort();
       return;
     }
+    suggestion = readSuggestion(await result.toolCalls, context);
     logUsage(nodeId, context, await result.usage);
   } catch (err) {
     console.error("Reply failed:", err);
     failed = true;
   }
 
-  await ctx.runMutation(internal.messages.finishStreamingMessage, { messageId, content: buffer, failed });
+  await ctx.runMutation(internal.messages.finishStreamingMessage, { messageId, content: buffer, failed, suggestion });
 }
 
 const CACHE = { anthropic: { cacheControl: { type: "ephemeral" as const } } };
@@ -92,6 +123,29 @@ function logUsage(nodeId: Id<"nodes">, context: PromptContext, usage: LanguageMo
   console.log(
     `[usage] node=${nodeId} upstream=${context.upstream.length} leftOut=${context.leftOut} input=${usage.inputTokens ?? 0} cached=${cacheReadTokens} written=${cacheWriteTokens} uncached=${noCacheTokens} output=${usage.outputTokens ?? 0}`,
   );
+}
+
+/**
+ * What's arrived of a suggestion the model is still writing, from its
+ * partial JSON: the reason so far, how many edits, and the new nodes'
+ * titles. Null until there's something to show.
+ */
+async function readDraft(json: string) {
+  const { value } = await parsePartialJson(json);
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const input = value as { reason?: unknown; edits?: unknown; newNodes?: unknown };
+  const reason = typeof input.reason === "string" && input.reason.trim() ? input.reason : undefined;
+  const edits = Array.isArray(input.edits)
+    ? input.edits.reduce<number>((n, e) => n + (Array.isArray((e as { changes?: unknown })?.changes) ? (e as { changes: unknown[] }).changes.length : 0), 0)
+    : 0;
+  const nodes = Array.isArray(input.newNodes)
+    ? input.newNodes.flatMap((n) => {
+        const title = (n as { title?: unknown } | null)?.title;
+        return typeof title === "string" && title.trim() ? [title] : [];
+      })
+    : [];
+  if (!reason && edits === 0 && nodes.length === 0) return null;
+  return { ...(reason && { reason }), edits, nodes };
 }
 
 /**

@@ -2,8 +2,8 @@ import { ConvexError, v } from "convex/values";
 import type { QueryCtx } from "./_generated/server";
 import type { Doc } from "./_generated/dataModel";
 import { requireNode } from "./lib/access";
+import { documentOf as documentRow, writeDocument } from "./lib/documentRows";
 import { userMutation, userQuery } from "./lib/functions";
-import { MAX_DOCUMENT } from "./lib/validation";
 
 /*
  * A document node's text. Kept apart from the node so that typing only
@@ -27,23 +27,14 @@ export const get = userQuery({
 export const save = userMutation({
   args: { nodeId: v.id("nodes"), content: v.string() },
   handler: async (ctx, args) => {
-    if (args.content.length > MAX_DOCUMENT) {
-      throw new ConvexError(`A document can't be longer than ${MAX_DOCUMENT} characters`);
-    }
     const { node } = await requireNode(ctx, args.nodeId);
-    const document = await documentOf(ctx, node);
-    const version = document.version + 1;
-    await ctx.db.patch(document._id, { content: args.content, version });
-    return version;
+    return await writeDocument(ctx, await documentOf(ctx, node), args.content);
   },
 });
 
 async function documentOf(ctx: QueryCtx, node: Doc<"nodes">): Promise<Doc<"documents">> {
   if (node.data.type !== "document") throw new ConvexError("Not a document");
-  const document = await ctx.db
-    .query("documents")
-    .withIndex("by_nodeId", (q) => q.eq("nodeId", node._id))
-    .unique();
+  const document = await documentRow(ctx, node._id);
   if (!document) throw new ConvexError("Document not found");
   return document;
 }

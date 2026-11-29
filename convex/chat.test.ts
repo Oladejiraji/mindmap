@@ -300,7 +300,9 @@ describe("what a reply reads", () => {
     await alice.mutation(api.chat.send, { nodeId, content: "Is Team too expensive?" });
     await runReply();
     const system = model.doStreamCalls[0].prompt.find((m) => m.role === "system");
-    expect(system?.content).toContain('<node type="document" title="Plans">\nTeam is $24 a seat.\n</node>');
+    expect(system?.content).toContain(
+      '<node id="n1" type="document" title="Plans">\n<block n="1">\nTeam is $24 a seat.\n</block>\n</node>',
+    );
     expect(docId).toBeDefined();
   });
 });

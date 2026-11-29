@@ -2,7 +2,7 @@ import type { QueryCtx } from "../_generated/server";
 import type { Id } from "../_generated/dataModel";
 
 /** One turn of a conversation, as the AI reads it. */
-export type ChatTurn = { role: "user" | "assistant"; content: string };
+export type ChatTurn = { role: "user" | "assistant"; content: string; messageId: Id<"messages"> };
 
 const MAX_MESSAGES = 500;
 
@@ -24,5 +24,5 @@ export async function chatTurns(ctx: QueryCtx, nodeId: Id<"nodes">): Promise<Cha
     .take(MAX_MESSAGES);
   return messages
     .filter((m) => !m.isStreaming && m.interrupted !== "failed" && m.content.trim())
-    .map((m) => ({ role: m.role, content: m.content }));
+    .map((m) => ({ role: m.role, content: m.content, messageId: m._id }));
 }

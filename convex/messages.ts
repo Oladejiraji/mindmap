@@ -4,6 +4,8 @@ import { internalMutation } from "./_generated/server";
 import type { MutationCtx } from "./_generated/server";
 import type { Doc } from "./_generated/dataModel";
 import { requireNode } from "./lib/access";
+import { unplacedOpValidator } from "./lib/canvasOps";
+import { placeOps } from "./lib/suggestions";
 import { userQuery } from "./lib/functions";
 import { countReply } from "./lib/replying";
 
@@ -53,18 +55,71 @@ export const patchStreamingContent = internalMutation({
   },
 });
 
-/** Closes a reply with its final text. Does nothing if it was already closed (stopped or timed out). */
+/**
+ * Marks a streaming reply as writing a suggestion, so the chat can show a
+ * placeholder until it arrives. Also saves the reply text so far: the
+ * text is done once the model moves on to the suggestion.
+ */
+export const startDraftingSuggestion = internalMutation({
+  args: { messageId: v.id("messages"), content: v.string() },
+  handler: async (ctx, args): Promise<{ closed: boolean }> => {
+    const message = await getMessage(ctx, args.messageId);
+    if (!message.isStreaming) return { closed: true };
+    await ctx.db.patch(args.messageId, { content: args.content, draftingSuggestion: true });
+    return { closed: false };
+  },
+});
+
+/** Saves what's arrived of the suggestion being written, so the chat can fill in its card as it comes. */
+export const patchDraftSuggestion = internalMutation({
+  args: {
+    messageId: v.id("messages"),
+    draft: v.object({ reason: v.optional(v.string()), edits: v.number(), nodes: v.array(v.string()) }),
+  },
+  handler: async (ctx, args): Promise<{ closed: boolean }> => {
+    const message = await getMessage(ctx, args.messageId);
+    if (!message.isStreaming) return { closed: true };
+    await ctx.db.patch(args.messageId, { draftSuggestion: args.draft });
+    return { closed: false };
+  },
+});
+
+/**
+ * Closes a reply with its final text and what it suggested, if anything:
+ * placed on the canvas here, so the preview is where accepting puts it. A
+ * new suggestion replaces any unanswered one in the same thread: only one
+ * can apply cleanly, and the newest reflects the conversation.
+ * Does nothing if the reply was already closed (stopped or timed out).
+ */
 export const finishStreamingMessage = internalMutation({
   args: {
     messageId: v.id("messages"),
     content: v.string(),
     /** The model call failed. The text so far is kept. */
     failed: v.optional(v.boolean()),
+    suggestion: v.optional(v.object({ reason: v.string(), ops: v.array(unplacedOpValidator) })),
   },
   handler: async (ctx, args) => {
     const message = await getMessage(ctx, args.messageId);
     if (!message.isStreaming) return null;
     await closeReply(ctx, message, { content: args.content, ...(args.failed && { interrupted: "failed" as const }) });
+
+    const chat = await ctx.db.get(message.chatId);
+    const node = chat && (await ctx.db.get(chat.nodeId));
+    if (!args.suggestion || args.failed || !node) return null;
+    const pending = await ctx.db
+      .query("suggestions")
+      .withIndex("by_nodeId_and_status", (q) => q.eq("nodeId", node._id).eq("status", "pending"))
+      .take(100);
+    for (const older of pending) await ctx.db.patch(older._id, { status: "superseded" });
+    await ctx.db.insert("suggestions", {
+      projectId: node.projectId,
+      nodeId: node._id,
+      messageId: message._id,
+      reason: args.suggestion.reason,
+      ops: await placeOps(ctx, node, args.suggestion.ops),
+      status: "pending",
+    });
     return null;
   },
 });
@@ -90,7 +145,12 @@ export async function closeReply(
   message: Doc<"messages">,
   fields: { content?: string; interrupted?: "failed" | "stopped" },
 ) {
-  await ctx.db.patch(message._id, { ...fields, isStreaming: false });
+  await ctx.db.patch(message._id, {
+    ...fields,
+    isStreaming: false,
+    draftingSuggestion: undefined,
+    draftSuggestion: undefined,
+  });
   const chat = await ctx.db.get(message.chatId);
   if (!chat) throw new ConvexError("Chat not found");
   await ctx.db.patch(chat._id, { isStreaming: false });

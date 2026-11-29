@@ -62,9 +62,27 @@ export const project = internalMutation({
   },
 });
 
-/** Removes a node, its type's rows, and every connection into or out of it. */
+/** Removes a node, its type's rows, its thread and suggestions, and every connection into or out of it. */
 async function purgeNode(ctx: MutationCtx, node: Doc<"nodes">): Promise<void> {
   await nodeType(node).purge(ctx, node);
+  // Its thread, if it has one: any node can.
+  const chat = await ctx.db
+    .query("chats")
+    .withIndex("by_nodeId", (q) => q.eq("nodeId", node._id))
+    .unique();
+  if (chat) {
+    for await (const message of ctx.db
+      .query("messages")
+      .withIndex("by_chatId_and_index", (q) => q.eq("chatId", chat._id))) {
+      await ctx.db.delete(message._id);
+    }
+    await ctx.db.delete(chat._id);
+  }
+  for await (const suggestion of ctx.db
+    .query("suggestions")
+    .withIndex("by_nodeId_and_status", (q) => q.eq("nodeId", node._id))) {
+    await ctx.db.delete(suggestion._id);
+  }
   for (const index of ["by_from_and_deletedAt", "by_to_and_deletedAt"] as const) {
     const end = index === "by_from_and_deletedAt" ? "from" : "to";
     for await (const edge of ctx.db

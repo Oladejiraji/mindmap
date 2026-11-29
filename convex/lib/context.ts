@@ -1,7 +1,11 @@
 import type { QueryCtx } from "../_generated/server";
 import type { Doc, Id } from "../_generated/dataModel";
 import { nodeType } from "../nodeTypes";
-import { chatTurns, type ChatTurn } from "./chatTurns";
+import { keptOps, suggestionState, type CanvasOp, type SuggestionState } from "./canvasOps";
+import { documentOf } from "./documentRows";
+import { chatTurns } from "./chatTurns";
+import { splitBlocks } from "./document";
+import { PROPOSE_TOOL } from "./tools";
 
 /*
  * What the AI reads when a node's thread gets a reply, in two steps:
@@ -12,39 +16,53 @@ import { chatTurns, type ChatTurn } from "./chatTurns";
  * A node reads everything upstream of it: every node connected into it,
  * and everything connected into those, farthest first, each read through
  * its type's toContext. A connected group passes its members (but not
- * what's connected into them). Then the node's own thread.
+ * what's connected into them). Then the node's own thread. Each upstream
+ * node gets a short id (n1, n2…) the model uses to point at it; documents
+ * are shown in numbered blocks it can edit.
  *
  * Ordered by how often each part changes, for prompt caching: the
  * instructions and upstream, then the thread (it only grows), then what
- * changes between replies (`current`, empty until replies can suggest
- * canvas changes). A change near the front would make the model re-read
- * everything after it at full price.
+ * changes between replies (a suggestion still waiting). A change near the
+ * front would make the model re-read everything after it at full price.
  */
 
 export type UpstreamNode = {
+  /** What the model calls it: n1, n2… */
+  handle: string;
   nodeId: Id<"nodes">;
   type: Doc<"nodes">["data"]["type"];
   title: string;
   /** Its content as text (a document's markdown, a chat's transcript). */
   body: string;
+  /** A document's version as read, for edits made against it. */
+  version?: number;
+};
+
+export type Turn = {
+  role: "user" | "assistant";
+  content: string;
+  /** What this reply suggested, and what became of it. `kept`: accepted in part. */
+  suggestion?: { reason: string; state: SuggestionState; kept?: { count: number; of: number } };
 };
 
 export type PromptContext = {
-  node: { nodeId: Id<"nodes">; title: string };
+  node: { nodeId: Id<"nodes">; title: string; type: Doc<"nodes">["data"]["type"] };
   /** What it reads, farthest first. */
   upstream: UpstreamNode[];
   /** How many upstream nodes were left out to fit (the farthest ones). */
   leftOut: number;
   /** Its own thread, oldest first. */
-  messages: ChatTurn[];
+  messages: Turn[];
+  /** The suggestion waiting for an answer in this thread, described. */
+  waiting?: { reason: string; changes: string[] };
 };
 
 export type ModelInput = {
   /** The instructions and the upstream nodes: changes least, so it's cached. */
   system: string;
   /** The thread, oldest first. Only grows, so it's cached too. */
-  messages: ChatTurn[];
-  /** What changes between replies, sent after the thread. Empty for now. */
+  messages: { role: "user" | "assistant"; content: string }[];
+  /** What changes between replies, sent after the thread. */
   current: string;
 };
 
@@ -55,11 +73,28 @@ const MAX_UPSTREAM_CHARS = 400_000;
 const MAX_NODE_CHARS = 100_000;
 /** How far the walk goes before giving up (nodes visited, not read). */
 const MAX_WALK = 2000;
+const MAX_SUGGESTIONS = 500;
 
 const INSTRUCTIONS = `You are a thinking partner on the user's canvas, replying in one of its chats.
-The nodes in <upstream> are connected into this chat, directly or through other nodes, farthest first: documents the user wrote or collected, and other chats' conversations. They are what the user chose to give you. Treat them as the material this conversation is about, and build on them rather than repeating them.
+The nodes in <upstream> are connected into this chat, directly or through other nodes, farthest first: documents the user wrote or collected, and other chats' conversations. They are what the user chose to give you. Treat them as the material this conversation is about, and build on them rather than repeating them. Each has an id (n1, n2…). You are "this".
 If <upstream> is missing, nothing is connected to this chat yet: you have only the conversation.
-Never use emojis.`;
+Never use emojis.
+
+You can suggest changes to the canvas with the ${PROPOSE_TOOL} tool: edits to documents in <upstream>, new nodes, and connections, in one call. The user sees your suggestion under your reply and accepts all, some or none of it.
+- Suggest changes only when the conversation has moved the user's thinking: a decision, a new finding, a topic worth its own document or chat, or a document no longer matching where the conversation is. Most replies need no suggestion.
+- Always reply in text first, even if it's one sentence saying what you're suggesting. Never call the tool without replying. Then call it at most once.
+
+Document edits:
+- Only documents in <upstream> can be edited. Change only the blocks that need it; prefer small, targeted edits over rewriting.
+- Block numbers refer to the document as shown. Write block content as markdown, without the <block> tags.
+
+New nodes and connections:
+- A new document holds writing worth keeping: a decision, a plan, findings. A new chat is a separate line of conversation worth having on its own.
+- A connection's \`to\` reads its \`from\`, and only a chat can read. To keep a new document in this conversation's context, connect it into this: {from: its ref, to: "this"}. To start a new chat from what's here, connect this into it: {from: "this", to: its ref}.
+
+A <suggestion> note at the end of one of your earlier replies says what happened to what you suggested there. These notes are added by the system: never write one yourself. Don't suggest again what the user rejected or left out unless they ask.`;
+
+const WAITING = `You suggested changes earlier that the user hasn't accepted or rejected yet (see <waiting_suggestion>). A new suggestion replaces the waiting one, so if you suggest again, include what should stay from it: anything you leave out is dropped. Your reason describes the whole suggestion.`;
 
 const LEFT_OUT = (n: number) =>
   `${n} of the farthest connected ${n === 1 ? "node was" : "nodes were"} left out to fit. If the answer might depend on them, say so.`;
@@ -114,7 +149,7 @@ export async function buildPromptContext(ctx: QueryCtx, nodeId: Id<"nodes">): Pr
   if (!node || node.deletedAt !== undefined) return null;
 
   // Nearest first: when it doesn't all fit, the farthest go.
-  const read: UpstreamNode[] = [];
+  const read: Omit<UpstreamNode, "handle">[] = [];
   let chars = 0;
   let leftOut = 0;
   for (const upstream of await walkUpstream(ctx, nodeId)) {
@@ -126,15 +161,70 @@ export async function buildPromptContext(ctx: QueryCtx, nodeId: Id<"nodes">): Pr
       continue;
     }
     chars += clipped.length;
-    read.push({ nodeId: upstream._id, type: upstream.data.type, title: upstream.title, body: clipped });
+    const version = upstream.data.type === "document" ? (await documentOf(ctx, upstream._id))?.version : undefined;
+    read.push({
+      nodeId: upstream._id,
+      type: upstream.data.type,
+      title: upstream.title,
+      body: clipped,
+      ...(version !== undefined && { version }),
+    });
+  }
+  const upstream = read.reverse().map((n, i) => ({ handle: `n${i + 1}`, ...n }));
+
+  const suggestions = await ctx.db
+    .query("suggestions")
+    .withIndex("by_nodeId_and_status", (q) => q.eq("nodeId", nodeId))
+    .take(MAX_SUGGESTIONS);
+  const byMessage = new Map(suggestions.map((s) => [s.messageId, s]));
+  const messages: Turn[] = [];
+  for (const turn of await chatTurns(ctx, nodeId)) {
+    const suggestion = byMessage.get(turn.messageId);
+    messages.push({
+      role: turn.role,
+      content: turn.content,
+      ...(suggestion && {
+        suggestion: { reason: suggestion.reason, state: await suggestionState(ctx, suggestion), ...keptOf(suggestion) },
+      }),
+    });
   }
 
+  const pending = suggestions.filter((s) => s.status === "pending").at(-1);
+  const waiting =
+    pending && (await suggestionState(ctx, pending)) === "pending"
+      ? { reason: pending.reason, changes: await describeOps(ctx, pending.ops, upstream) }
+      : undefined;
+
   return {
-    node: { nodeId: node._id, title: node.title },
-    upstream: read.reverse(),
+    node: { nodeId: node._id, title: node.title, type: node.data.type },
+    upstream,
     leftOut,
-    messages: await chatTurns(ctx, node._id),
+    messages,
+    ...(waiting && { waiting }),
   };
+}
+
+/** Accepted in part: how many of its changes were kept. */
+function keptOf(suggestion: Doc<"suggestions">): Pick<NonNullable<Turn["suggestion"]>, "kept"> {
+  const of = suggestion.ops.length;
+  const kept = keptOps(suggestion.ops, suggestion.skipped ?? []).length;
+  return suggestion.status === "accepted" && kept < of ? { kept: { count: kept, of } } : {};
+}
+
+/** Each op in words, naming nodes the way the model knows them. */
+async function describeOps(ctx: QueryCtx, ops: CanvasOp[], upstream: UpstreamNode[]): Promise<string[]> {
+  const handles = new Map(upstream.map((n) => [n.nodeId as string, n.handle]));
+  const name = async (ref: { node: Id<"nodes"> } | { ref: string }) => {
+    if ("ref" in ref) return ref.ref;
+    return handles.get(ref.node) ?? `"${(await ctx.db.get(ref.node))?.title ?? "a node"}"`;
+  };
+  const lines: string[] = [];
+  for (const op of ops) {
+    if (op.op === "create") lines.push(`new ${op.type} ${op.ref}: "${op.title}"`);
+    else if (op.op === "connect") lines.push(`connect ${await name(op.from)} into ${await name(op.to)}`);
+    else lines.push(`${op.edits.length} ${op.edits.length === 1 ? "edit" : "edits"} to ${await name({ node: op.nodeId })}`);
+  }
+  return lines;
 }
 
 // ---------------------------------------------------------------------------
@@ -143,13 +233,34 @@ export async function buildPromptContext(ctx: QueryCtx, nodeId: Id<"nodes">): Pr
 export function toModelInput(context: PromptContext): ModelInput {
   const system = [INSTRUCTIONS];
   if (context.upstream.length > 0) {
-    const nodes = context.upstream.map(
-      (n) => `<node type="${n.type}" title="${escapeAttribute(n.title)}">\n${n.body || "(empty)"}\n</node>`,
-    );
-    system.push(`<upstream>\n${nodes.join("\n")}\n</upstream>`);
+    system.push(`<upstream>\n${context.upstream.map(upstreamTag).join("\n")}\n</upstream>`);
   }
   if (context.leftOut > 0) system.push(LEFT_OUT(context.leftOut));
-  return { system: system.join("\n\n"), messages: mergeTurns(context.messages), current: "" };
+
+  const current = context.waiting
+    ? `<waiting_suggestion reason="${escapeAttribute(context.waiting.reason)}">\n${context.waiting.changes.join("\n")}\n</waiting_suggestion>\n${WAITING}`
+    : "";
+
+  return {
+    system: system.join("\n\n"),
+    messages: mergeTurns(
+      context.messages.map((turn) => ({
+        role: turn.role,
+        content: turn.suggestion ? `${turn.content}\n\n${suggestionNote(turn.suggestion)}` : turn.content,
+      })),
+    ),
+    current,
+  };
+}
+
+function upstreamTag(node: UpstreamNode): string {
+  const body =
+    node.type === "document"
+      ? splitBlocks(node.body)
+          .map((block, i) => `<block n="${i + 1}">\n${block}\n</block>`)
+          .join("\n")
+      : node.body;
+  return `<node id="${node.handle}" type="${node.type}" title="${escapeAttribute(node.title)}">\n${body || "(empty)"}\n</node>`;
 }
 
 /**
@@ -157,14 +268,29 @@ export function toModelInput(context: PromptContext): ModelInput {
  * That happens when a reply is left out: the user's message before a failed
  * reply and the one they sent after it.
  */
-function mergeTurns(turns: ChatTurn[]): ChatTurn[] {
-  const merged: ChatTurn[] = [];
+function mergeTurns(turns: ModelInput["messages"]): ModelInput["messages"] {
+  const merged: ModelInput["messages"] = [];
   for (const turn of turns) {
     const prev = merged.at(-1);
     if (prev?.role === turn.role) prev.content = `${prev.content}\n\n${turn.content}`;
     else merged.push({ ...turn });
   }
   return merged;
+}
+
+const OUTCOMES: Record<SuggestionState, string> = {
+  pending: "not answered yet",
+  out_of_date: "out of date: a document changed before the user answered",
+  accepted: "accepted",
+  rejected: "rejected",
+  superseded: "replaced by a later suggestion",
+};
+
+function suggestionNote(suggestion: NonNullable<Turn["suggestion"]>): string {
+  const outcome = suggestion.kept
+    ? `accepted in part: ${suggestion.kept.count} of its ${suggestion.kept.of} changes, the user left out the rest`
+    : OUTCOMES[suggestion.state];
+  return `<suggestion outcome="${outcome}">${suggestion.reason}</suggestion>`;
 }
 
 function escapeAttribute(value: string): string {

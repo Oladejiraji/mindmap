@@ -93,7 +93,7 @@ describe("buildPromptContext", () => {
 
 describe("toModelInput", () => {
   const context = (upstream: PromptContext["upstream"], leftOut = 0): PromptContext => ({
-    node: { nodeId: "n" as Id<"nodes">, title: "Chat" },
+    node: { nodeId: "n" as Id<"nodes">, title: "Chat", type: "chat" },
     upstream,
     leftOut,
     messages: [
@@ -101,17 +101,38 @@ describe("toModelInput", () => {
       { role: "user", content: "Again" },
     ],
   });
+  const withNote = (): PromptContext => ({
+    ...context([]),
+    messages: [
+      { role: "user", content: "Price?" },
+      { role: "assistant", content: "$18.", suggestion: { reason: "Records the price", state: "rejected" } },
+    ],
+  });
 
   test("puts upstream nodes in the system prompt, and joins turns from the same side", () => {
     const input = toModelInput(
-      context([{ nodeId: "d" as Id<"nodes">, type: "document", title: 'Plans "v2"', body: "Team $24" }]),
+      context([{ handle: "n1", nodeId: "d" as Id<"nodes">, type: "document", title: 'Plans "v2"', body: "Team $24", version: 1 }]),
     );
-    expect(input.system).toContain('<node type="document" title="Plans &quot;v2&quot;">\nTeam $24\n</node>');
+    expect(input.system).toContain(
+      '<node id="n1" type="document" title="Plans &quot;v2&quot;">\n<block n="1">\nTeam $24\n</block>\n</node>',
+    );
     expect(input.messages).toEqual([{ role: "user", content: "Hi\n\nAgain" }]);
   });
 
   test("with nothing connected, there's no upstream block", () => {
     expect(toModelInput(context([])).system).not.toContain("</upstream>");
+  });
+
+  test("an earlier reply's suggestion comes with what became of it", () => {
+    expect(toModelInput(withNote()).messages[1].content).toBe(
+      '$18.\n\n<suggestion outcome="rejected">Records the price</suggestion>',
+    );
+  });
+
+  test("a waiting suggestion goes after the thread, in `current`", () => {
+    const input = toModelInput({ ...context([]), waiting: { reason: "Adds a plan doc", changes: ['new document new1: "Plan"'] } });
+    expect(input.current).toContain('<waiting_suggestion reason="Adds a plan doc">\nnew document new1: "Plan"');
+    expect(toModelInput(context([])).current).toBe("");
   });
 
   test("says when nodes were left out to fit", () => {

@@ -1,5 +1,6 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
+import { canvasOpValidator, suggestionStatusValidator } from "./lib/canvasOps";
 import { nodeDataValidator } from "./nodeTypes";
 
 export const teamSizeValidator = v.union(
@@ -190,6 +191,16 @@ export default defineSchema({
     content: v.string(),
     index: v.number(),
     isStreaming: v.optional(v.boolean()),
+    /** While streaming: the model has started writing a suggestion. Cleared when the reply finishes. */
+    draftingSuggestion: v.optional(v.boolean()),
+    /**
+     * While the model writes its suggestion: what's arrived so far (the
+     * reason, how many edits, the new nodes' titles), so the chat can fill
+     * in the card as it comes. Cleared when the reply finishes.
+     */
+    draftSuggestion: v.optional(
+      v.object({ reason: v.optional(v.string()), edits: v.number(), nodes: v.array(v.string()) }),
+    ),
     /**
      * A reply that ended early: the model call failed, or the user stopped
      * it. The text written so far is kept. Failed replies are left out of
@@ -197,4 +208,25 @@ export default defineSchema({
      */
     interrupted: v.optional(v.union(v.literal("failed"), v.literal("stopped"))),
   }).index("by_chatId_and_index", ["chatId", "index"]),
+
+  /**
+   * What the AI suggested in a reply: changes to the canvas, as ops (see
+   * lib/canvasOps). The user accepts (all or part) or rejects it.
+   */
+  suggestions: defineTable({
+    projectId: v.id("projects"),
+    /** The node whose thread the reply is in. */
+    nodeId: v.id("nodes"),
+    /** The assistant message that made it. */
+    messageId: v.id("messages"),
+    /** One line on why, shown to the user. */
+    reason: v.string(),
+    ops: v.array(canvasOpValidator),
+    status: suggestionStatusValidator,
+    /** Accepted without these ops (indices into `ops`). */
+    skipped: v.optional(v.array(v.number())),
+  })
+    .index("by_nodeId_and_status", ["nodeId", "status"])
+    .index("by_projectId_and_status", ["projectId", "status"])
+    .index("by_messageId", ["messageId"]),
 });

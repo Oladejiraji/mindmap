@@ -1,5 +1,6 @@
 import type { ComponentType, SVGProps } from "react";
 import type { Doc } from "@convex/dataModel";
+import { DEFAULT_SIZES, type NodeSize } from "@convex-lib/nodeSizes";
 import { ChatIcon } from "@/components/icons/chat-icon";
 import { ContentIcon } from "@/components/icons/content-icon";
 import { GridIcon } from "@/components/icons/grid-icon";
@@ -12,7 +13,7 @@ import { GridIcon } from "@/components/icons/grid-icon";
  */
 
 export type NodeType = Doc<"nodes">["data"]["type"];
-export type NodeSize = { width: number; height: number };
+export type { NodeSize };
 
 export type NodeMeta = {
   label: string;
@@ -24,9 +25,9 @@ export type NodeMeta = {
 };
 
 export const NODE_META: Record<NodeType, NodeMeta> = {
-  chat: { label: "Chat", icon: ChatIcon, defaultSize: { width: 360, height: 460 }, receives: true },
-  document: { label: "Document", icon: ContentIcon, defaultSize: { width: 360, height: 320 }, receives: false },
-  group: { label: "Group", icon: GridIcon, defaultSize: { width: 200, height: 44 }, receives: false },
+  chat: { label: "Chat", icon: ChatIcon, defaultSize: DEFAULT_SIZES.chat, receives: true },
+  document: { label: "Document", icon: ContentIcon, defaultSize: DEFAULT_SIZES.document, receives: false },
+  group: { label: "Group", icon: GridIcon, defaultSize: DEFAULT_SIZES.group, receives: false },
 };
 
 export function nodeMeta(node: Pick<Doc<"nodes">, "data">): NodeMeta {

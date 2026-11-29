@@ -1,0 +1,237 @@
+import { ConvexError, v } from "convex/values";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
+import type { Doc, Id } from "./_generated/dataModel";
+import { requireNode, requireProject } from "./lib/access";
+import { keptOps, suggestionState, type CanvasOp, type NodeRef, type SuggestionState } from "./lib/canvasOps";
+import { applyEdits, describeEdits, DocumentEditError, previewEdits, type DocumentChange, type PreviewBlock } from "./lib/document";
+import { documentOf, writeDocument } from "./lib/documentRows";
+import { userMutation, userQuery } from "./lib/functions";
+import { checkConnection, insertNode } from "./lib/graph";
+
+/*
+ * What the AI suggested in a node's thread: changes to the canvas (new
+ * nodes, connections, document edits). The user accepts all, some or none
+ * of a suggestion's changes, or rejects it. Accepting applies the kept
+ * changes in one transaction, so the canvas never ends up half-changed.
+ */
+
+/** One change in a suggestion, as the user sees it in the chat. */
+export type ChangeView =
+  | { index: number; kind: "create"; type: "chat" | "document"; title: string }
+  | { index: number; kind: "connect"; from: string; to: string }
+  | { index: number; kind: "edit"; title: string; changes: DocumentChange[] };
+
+export type SuggestionView = {
+  _id: Id<"suggestions">;
+  messageId: Id<"messages">;
+  reason: string;
+  state: SuggestionState;
+  /** Its changes, while it can still be accepted. */
+  changes: ChangeView[] | null;
+  /** Accepted in part: how many of its changes were kept. */
+  kept?: { count: number; of: number };
+};
+
+const MAX_SUGGESTIONS = 500;
+
+/** A thread's suggestions, for showing under the replies that made them. */
+export const listByNode = userQuery({
+  args: { nodeId: v.id("nodes") },
+  handler: async (ctx, args): Promise<SuggestionView[]> => {
+    const { node } = await requireNode(ctx, args.nodeId);
+    const suggestions = (
+      await ctx.db
+        .query("suggestions")
+        .withIndex("by_nodeId_and_status", (q) => q.eq("nodeId", node._id))
+        .take(MAX_SUGGESTIONS)
+    ).sort((a, b) => a._creationTime - b._creationTime); // The index groups them by status: oldest first instead.
+    const views: SuggestionView[] = [];
+    for (const suggestion of suggestions) {
+      const state = await suggestionState(ctx, suggestion);
+      const kept = keptOps(suggestion.ops, suggestion.skipped ?? []).length;
+      views.push({
+        _id: suggestion._id,
+        messageId: suggestion.messageId,
+        reason: suggestion.reason,
+        state,
+        changes: state === "pending" ? await describe(ctx, suggestion.ops) : null,
+        ...(state === "accepted" && kept < suggestion.ops.length && { kept: { count: kept, of: suggestion.ops.length } }),
+      });
+    }
+    return views;
+  },
+});
+
+/** What a waiting suggestion would do, for previewing it on the canvas. */
+export type PendingView = {
+  suggestionId: Id<"suggestions">;
+  nodeId: Id<"nodes">;
+  reason: string;
+  creates: { index: number; ref: string; type: "chat" | "document"; title: string; content: string; position: { x: number; y: number } }[];
+  connects: { index: number; from: NodeRef; to: NodeRef }[];
+  /** Each edited document as it would be, block by block. */
+  edits: { index: number; nodeId: Id<"nodes">; preview: PreviewBlock[] }[];
+};
+
+/** Every suggestion waiting for an answer in a project, for the canvas's previews. Out-of-date ones are left out. */
+export const pendingByProject = userQuery({
+  args: { projectId: v.id("projects") },
+  handler: async (ctx, args): Promise<PendingView[]> => {
+    await requireProject(ctx, args.projectId);
+    const pending = await ctx.db
+      .query("suggestions")
+      .withIndex("by_projectId_and_status", (q) => q.eq("projectId", args.projectId).eq("status", "pending"))
+      .take(100);
+    const views: PendingView[] = [];
+    for (const suggestion of pending) {
+      if ((await suggestionState(ctx, suggestion)) !== "pending") continue;
+      const view: PendingView = { suggestionId: suggestion._id, nodeId: suggestion.nodeId, reason: suggestion.reason, creates: [], connects: [], edits: [] };
+      for (const [index, op] of suggestion.ops.entries()) {
+        if (op.op === "create") view.creates.push({ index, ...op });
+        else if (op.op === "connect") view.connects.push({ index, from: op.from, to: op.to });
+        else {
+          const document = await documentOf(ctx, op.nodeId);
+          if (document) view.edits.push({ index, nodeId: op.nodeId, preview: previewEdits(document.content, op.edits) });
+        }
+      }
+      views.push(view);
+    }
+    return views;
+  },
+});
+
+/** What accepting did, so undo can take it back. */
+export type Accepted = {
+  created: Id<"nodes">[];
+  edges: Id<"edges">[];
+  /** Each edited document as it was before. */
+  documents: { nodeId: Id<"nodes">; before: string }[];
+};
+
+export const accept = userMutation({
+  args: {
+    suggestionId: v.id("suggestions"),
+    /** Changes to leave out (indices into its ops): accepting in part. */
+    skip: v.optional(v.array(v.number())),
+  },
+  handler: async (ctx, args): Promise<Accepted> => {
+    const { suggestion, node } = await requireSuggestion(ctx, args.suggestionId);
+    if (suggestion.status !== "pending") throw new ConvexError("This suggestion was already answered");
+    const skip = [...new Set(args.skip ?? [])];
+    const kept = keptOps(suggestion.ops, skip);
+    if (kept.length === 0) throw new ConvexError("Every change is left out: reject the suggestion instead");
+
+    // Every edit kept must still apply to the document as it is now.
+    for (const { op } of kept) {
+      if (op.op !== "editDocument") continue;
+      const document = await documentOf(ctx, op.nodeId);
+      if (!document || document.version !== op.baseVersion) {
+        throw new ConvexError({ code: "OUT_OF_DATE", message: "A document changed since this was suggested" });
+      }
+    }
+
+    const accepted: Accepted = { created: [], edges: [], documents: [] };
+    const made = new Map<string, Id<"nodes">>();
+    for (const { op } of kept) {
+      if (op.op === "create") {
+        const id = await insertNode(ctx, {
+          projectId: node.projectId,
+          userId: ctx.userId,
+          title: op.title,
+          position: op.position,
+          data: { type: op.type },
+        });
+        if (op.type === "document" && op.content) {
+          const document = await documentOf(ctx, id);
+          if (document) await writeDocument(ctx, document, op.content);
+        }
+        made.set(op.ref, id);
+        accepted.created.push(id);
+      } else if (op.op === "connect") {
+        const edge = await connect(ctx, made, op.from, op.to);
+        if (edge) accepted.edges.push(edge);
+      } else {
+        const document = (await documentOf(ctx, op.nodeId))!;
+        let content;
+        try {
+          content = applyEdits(document.content, op.edits);
+        } catch (err) {
+          if (err instanceof DocumentEditError) throw new ConvexError(err.message);
+          throw err;
+        }
+        accepted.documents.push({ nodeId: op.nodeId, before: document.content });
+        await writeDocument(ctx, document, content);
+      }
+    }
+
+    await ctx.db.patch(suggestion._id, { status: "accepted", ...(skip.length > 0 && { skipped: skip }) });
+    await ctx.db.patch(node.projectId, { updatedAt: Date.now() });
+    return accepted;
+  },
+});
+
+/** Rejects a suggestion, or dismisses one that's out of date. */
+export const reject = userMutation({
+  args: { suggestionId: v.id("suggestions") },
+  handler: async (ctx, args) => {
+    const { suggestion } = await requireSuggestion(ctx, args.suggestionId);
+    if (suggestion.status !== "pending") throw new ConvexError("This suggestion was already answered");
+    await ctx.db.patch(suggestion._id, { status: "rejected" });
+    return null;
+  },
+});
+
+async function requireSuggestion(
+  ctx: MutationCtx & { userId: string },
+  suggestionId: Id<"suggestions">,
+): Promise<{ suggestion: Doc<"suggestions">; node: Doc<"nodes"> }> {
+  const suggestion = await ctx.db.get(suggestionId);
+  if (!suggestion) throw new ConvexError({ code: "NOT_FOUND", message: "Not found" });
+  const { node } = await requireNode(ctx, suggestion.nodeId);
+  return { suggestion, node };
+}
+
+/**
+ * Connects two nodes a suggestion names. A connection that's no longer
+ * allowed (an end was deleted, or it would now make a loop) is left out
+ * rather than failing the rest.
+ */
+async function connect(
+  ctx: MutationCtx & { userId: string },
+  made: Map<string, Id<"nodes">>,
+  fromRef: NodeRef,
+  toRef: NodeRef,
+): Promise<Id<"edges"> | null> {
+  const id = (ref: NodeRef) => ("node" in ref ? ref.node : made.get(ref.ref));
+  const fromId = id(fromRef);
+  const toId = id(toRef);
+  const [from, to] = await Promise.all([fromId && ctx.db.get(fromId), toId && ctx.db.get(toId)]);
+  if (!from || !to) return null;
+  try {
+    await checkConnection(ctx, from, to);
+  } catch {
+    return null;
+  }
+  return await ctx.db.insert("edges", { projectId: from.projectId, userId: ctx.userId, from: from._id, to: to._id });
+}
+
+/** A suggestion's changes in words, naming nodes by title. */
+async function describe(ctx: QueryCtx, ops: CanvasOp[]): Promise<ChangeView[]> {
+  const titles = new Map(ops.flatMap((op) => (op.op === "create" ? [[op.ref, op.title] as const] : [])));
+  const title = async (ref: NodeRef) => ("ref" in ref ? (titles.get(ref.ref) ?? ref.ref) : ((await ctx.db.get(ref.node))?.title ?? "A node"));
+  const views: ChangeView[] = [];
+  for (const [index, op] of ops.entries()) {
+    if (op.op === "create") views.push({ index, kind: "create", type: op.type, title: op.title });
+    else if (op.op === "connect") views.push({ index, kind: "connect", from: await title(op.from), to: await title(op.to) });
+    else {
+      const document = await documentOf(ctx, op.nodeId);
+      views.push({
+        index,
+        kind: "edit",
+        title: await title({ node: op.nodeId }),
+        changes: document ? describeEdits(document.content, op.edits) : [],
+      });
+    }
+  }
+  return views;
+}
