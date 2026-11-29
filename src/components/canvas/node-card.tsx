@@ -22,8 +22,8 @@ const MIN_SIZE = { width: 240, height: 160 };
 /**
  * Every node's card, in the old node's design: a rounded card with 8px of
  * padding, a small header (type icon, title, focus and menu), and the
- * type's own view in the rest. A chat is blue, like the old root and
- * parent nodes; a document white, like a leaf. Every node can be a source
+ * type's own view in the rest. A document is blue, like the old root and
+ * parent nodes; a chat white, like a leaf. Every node can be a source
  * (right handle); only types that receive have a left one.
  */
 export const NodeCard = memo(function NodeCard({ data: { node }, selected }: NodeProps<CardNode>) {
@@ -31,7 +31,7 @@ export const NodeCard = memo(function NodeCard({ data: { node }, selected }: Nod
   const exports = useExport();
   const meta = nodeMeta(node);
   const View = node.data.type === "group" ? null : NODE_VIEWS[node.data.type];
-  const blue = node.data.type === "chat";
+  const blue = node.data.type === "document";
 
   return (
     <div

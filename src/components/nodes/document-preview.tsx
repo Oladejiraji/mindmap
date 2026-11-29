@@ -25,16 +25,36 @@ function revealInBox(el: HTMLElement | null) {
  * through, small rewrites word by word. Read-only; the chat's card accepts
  * or rejects it.
  */
-export function DocumentPreview({ preview, wide = false }: { preview: Preview; wide?: boolean }) {
+export function DocumentPreview({
+  preview,
+  wide = false,
+  onBrand = false,
+}: {
+  preview: Preview;
+  /** Full screen: a centred column. */
+  wide?: boolean;
+  /** On the blue card: highlights and text for blue. */
+  onBrand?: boolean;
+}) {
   const firstChange = preview.preview.findIndex((block) => block.kind !== "same");
   return (
     <div className="flex h-full flex-col">
-      <div className="flex shrink-0 items-center gap-2 px-3 py-1.5 text-caption-lg text-fg-tertiary">
+      <div
+        className={
+          onBrand
+            ? "flex shrink-0 items-center gap-2 px-3 py-1.5 text-caption-lg text-background/60"
+            : "flex shrink-0 items-center gap-2 px-3 py-1.5 text-caption-lg text-fg-tertiary"
+        }
+      >
         <span>Suggested edit</span>
         <button
           type="button"
           onClick={() => togglePreview(preview.suggestionId)}
-          className="nodrag ml-auto cursor-pointer text-fg-secondary outline-none hover:text-fg-primary focus-visible:underline"
+          className={
+            onBrand
+              ? "nodrag ml-auto cursor-pointer text-background/87 outline-none hover:text-background focus-visible:underline"
+              : "nodrag ml-auto cursor-pointer text-fg-secondary outline-none hover:text-fg-primary focus-visible:underline"
+          }
         >
           Hide preview
         </button>
@@ -46,7 +66,7 @@ export function DocumentPreview({ preview, wide = false }: { preview: Preview; w
         >
           {preview.preview.map((block, i) => (
             <div key={i} ref={i === firstChange ? revealInBox : undefined} className="flex flex-col gap-1.5 *:my-0">
-              <EditedBlock block={block} />
+              <EditedBlock block={block} onBrand={onBrand} />
             </div>
           ))}
         </div>

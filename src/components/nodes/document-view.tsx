@@ -1,7 +1,5 @@
 "use client";
 
-import { memo } from "react";
-import { BorderBeam } from "border-beam";
 import { useMutation } from "convex/react";
 import { api } from "@convex/api";
 import { NodeContent } from "@/components/canvas/nodes/node-content";
@@ -43,36 +41,16 @@ export function DocumentView({ node, mode }: NodeViewProps) {
     );
   }
 
-  // In its card: the old leaf's grey inset box, in a faint border beam.
-  return <InsetDocument nodeId={node._id} content={document.content} preview={preview} />;
-}
-
-/**
- * The document in the grey box it sits in on its card, in a border beam
- * at 20% strength. Memoized on what it shows: the beam sets state
- * whenever its children change, so new children on every render (a tidy
- * re-renders each card every frame) would loop.
- */
-const InsetDocument = memo(function InsetDocument({
-  nodeId,
-  content,
-  preview,
-}: {
-  nodeId: NodeViewProps["node"]["_id"];
-  content: string;
-  preview: ReturnType<typeof useDocumentPreview>;
-}) {
+  // In its blue card: the old parent node's darker inset box, light text on blue.
   return (
-    <BorderBeam theme="light" strength={0.2} className="h-full">
-      <div className="h-full overflow-hidden rounded-lg bg-background-2 text-fg-primary shadow-default">
-        {preview ? (
-          <DocumentPreview preview={preview} />
-        ) : (
-          <div className="h-full overflow-y-auto overscroll-contain">
-            <NodeContent nodeId={nodeId} content={content} />
-          </div>
-        )}
-      </div>
-    </BorderBeam>
+    <div className="h-full overflow-hidden rounded-lg bg-ring text-background shadow-node-inset">
+      {preview ? (
+        <DocumentPreview preview={preview} onBrand />
+      ) : (
+        <div className="h-full overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <NodeContent nodeId={node._id} content={document.content} editorTheme="dark" />
+        </div>
+      )}
+    </div>
   );
-});
+}

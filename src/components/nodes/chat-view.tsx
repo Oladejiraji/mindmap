@@ -75,11 +75,11 @@ export function ChatView({ node, mode }: NodeViewProps) {
     );
   }
 
-  // In its blue card: the conversation in the old node's darker inset box
-  // (its colours flipped for it), the composer under it on the card.
+  // In its card: the conversation in the old leaf's grey inset box, the
+  // composer under it on the card.
   return (
     <div className="flex h-full flex-col gap-2">
-      <div className="dark min-h-0 flex-1 overflow-hidden rounded-lg bg-ring text-fg-primary shadow-node-inset">
+      <div className="min-h-0 flex-1 overflow-hidden rounded-lg bg-background-2 text-fg-primary shadow-default">
         <ChatScroller conversationKey={node._id} turnKey={turnKey} footer={null}>
           {conversation}
         </ChatScroller>
