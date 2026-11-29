@@ -62,6 +62,7 @@ export function useCanvasCommands({
       commands.push({
         id: "node:open-panel",
         title: `Open “${node.title}” in panel`,
+        group: "navigation",
         keywords: ["document", "chat", "edit"],
         icon: <PanelRightOpen />,
         shortcut: "toggle-panel",

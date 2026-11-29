@@ -1,12 +1,13 @@
 import type { FunctionReturnType } from "convex/server";
 import type { api } from "@convex/api";
 import { matchCommands } from "./match";
-import type { Command } from "./types";
+import type { Command, CommandGroup } from "./types";
 
 /*
  * What the palette lists, in groups. With nothing typed: the commands for
- * where you are, then your recent projects. While typing: the commands
- * that match, then the nodes and projects the search found. When nothing
+ * where you are (actions, then navigation), then your recent projects.
+ * While typing: the commands that match, then the nodes and projects the
+ * search found. When nothing
  * matches at all, it offers to start a project with what you typed.
  */
 
@@ -40,15 +41,20 @@ export function paletteGroups({
   const command = (c: Command): PaletteItem => ({ kind: "command", key: `command:${c.id}`, command: c });
   const project = (p: Project): PaletteItem => ({ kind: "project", key: `project:${p._id}`, project: p });
 
+  const listed = text ? matchCommands(commands, text) : commands;
+  const byGroup = (group: CommandGroup) => listed.filter((c) => (c.group ?? "action") === group).map(command);
+
   if (!text) {
     return nonEmpty([
-      { label: "Actions", items: commands.map(command) },
+      { label: "Actions", items: byGroup("action") },
+      { label: "Navigation", items: byGroup("navigation") },
       { label: "Recent projects", items: recentProjects.slice(0, RECENT_PROJECTS).map(project) },
     ]);
   }
 
   const groups = nonEmpty([
-    { label: "Actions", items: matchCommands(commands, text).map(command) },
+    { label: "Actions", items: byGroup("action") },
+    { label: "Navigation", items: byGroup("navigation") },
     {
       label: "Nodes",
       items: (search?.nodes ?? []).map((node) => ({ kind: "node" as const, key: `node:${node._id}`, node })),

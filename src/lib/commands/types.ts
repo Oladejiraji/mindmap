@@ -9,11 +9,16 @@ import type { ShortcutId } from "@/lib/shortcuts";
 export const SCOPES = ["suggestion", "node", "node-chat", "canvas", "page", "global"] as const;
 export type CommandScope = (typeof SCOPES)[number];
 
+/** Which palette group a command is listed in. */
+export type CommandGroup = "action" | "navigation";
+
 /** Something the command palette can run. */
 export type Command = {
   /** Unique across the app; also the row's key. */
   id: string;
   title: string;
+  /** "navigation" for commands that take you somewhere; actions otherwise. */
+  group?: CommandGroup;
   /** Other words it's found by: "export" finds Download. */
   keywords?: readonly string[];
   icon?: ReactNode;

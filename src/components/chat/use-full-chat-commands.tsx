@@ -25,6 +25,7 @@ export function useFullChatCommands({
     {
       id: "full-chat:collapse",
       title: "Back to panel",
+      group: "navigation",
       keywords: ["exit", "minimize", "close", "full screen"],
       icon: <MinimizeIcon />,
       run: onCollapse,

@@ -32,6 +32,15 @@ describe("paletteGroups", () => {
     ]);
   });
 
+  test("lists commands that take you somewhere under Navigation, after the actions", () => {
+    const home: Command = { id: "home", title: "Go to Home", group: "navigation", run: () => {} };
+    const groups = paletteGroups({ query: "", commands: [home, ...COMMANDS], search: undefined, recentProjects: [] });
+    expect(shape(groups)).toEqual([
+      ["Actions", ["command:Tidy up", "command:Download project"]],
+      ["Navigation", ["command:home"]],
+    ]);
+  });
+
   test("leaves out groups with nothing in them", () => {
     const groups = paletteGroups({ query: "team", commands: COMMANDS, search: FOUND, recentProjects: [] });
     expect(groups.map((g) => g.label)).toEqual(["Nodes", "Projects"]);
