@@ -298,6 +298,9 @@ function Canvas({ projectId }: { projectId: Id<"projects"> }) {
             fitViewOptions={{ padding: 0.4 }}
             defaultViewport={savedViewport ?? undefined}
             onMoveEnd={(_, viewport) => setStorageItem(viewportKey, viewport)}
+            // Shift-click (or ⌘/Ctrl-click) adds to the selection; Shift-drag
+            // on empty canvas draws a selection box.
+            multiSelectionKeyCode={["Shift", "Meta", "Control"]}
             // Deleting goes through the server (and undo), not React Flow's own removal.
             deleteKeyCode={null}
             proOptions={{ hideAttribution: true }}

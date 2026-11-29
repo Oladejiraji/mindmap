@@ -20,6 +20,7 @@ const ALL: { keys: React.ReactNode; label: string }[] = [
   ...getShortcutGroup("Canvas").map((s) => ({ keys: <ShortcutKeys shortcut={s} />, label: s.hint })),
   { keys: <Hint>Drag a handle</Hint>, label: "Connect it to another node, or drop it on empty canvas for a new chat" },
   { keys: <Hint>Drag a corner</Hint>, label: "Resize the selected node" },
+  { keys: <Hint>Shift-click</Hint>, label: "Select several nodes. Shift-drag on empty canvas draws a box" },
   { keys: <Hint>Double-click</Hint>, label: "Rename a node" },
 ];
 

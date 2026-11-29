@@ -296,6 +296,13 @@ the difference.
 Each step leaves the app working on its own terms. Steps 1 to 3 replace
 today's tree outright rather than running both.
 
+## After the migration
+
+Noted during step 2, to revisit once every step is in:
+
+- **Selecting and grouping feels off.** Shift-click to select several, then ⌘G, works but isn't the UX we want. Rethink how you pick nodes and make a group.
+- **The chat card should keep the old node's design.** The card is a different shape from the old tree node, but carry over what we can: its colours, layout and feel.
+
 ## Open questions
 
 - **Large upstream.** When everything upstream exceeds the context budget, what goes first: oldest chat turns, farthest nodes, or ask the user?
