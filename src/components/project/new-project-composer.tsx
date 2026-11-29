@@ -16,8 +16,8 @@ import { useInitialOrg } from "./initial-org";
 
 /*
  * The /new page: what you type starts a project, named after it, and is
- * sent into the chat it starts with. That chat opens in focus, so the
- * reply streams in in front of you.
+ * sent into the chat it starts with. It opens on the canvas with that chat
+ * selected, so the reply streams into its card.
  */
 
 /** A project's name from what was typed: its first line, cut at a word. */
@@ -58,7 +58,7 @@ export function NewProjectComposer() {
       const { projectId, chatId } = created.current;
       await sendMessage({ nodeId: chatId, content });
       setLeaving(true);
-      router.replace(routes.focus(projectId, chatId));
+      router.replace(routes.reveal(projectId, chatId));
     } catch (err) {
       handleError(err, "Failed to start chat");
       throw err;

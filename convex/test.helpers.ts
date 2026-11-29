@@ -22,9 +22,11 @@ export function setup() {
 
 type User = ReturnType<typeof setup>["alice"];
 
-/** A new project of the user's, with the chat it starts with. */
+/** A new project of the user's, with the chat it starts with, gone to (so its tab is open), as the app does. */
 export async function newProject(user: User, name = "Project") {
-  return await user.mutation(api.projects.create, { name });
+  const created = await user.mutation(api.projects.create, { name });
+  await user.mutation(api.tabs.open, { projectId: created.projectId });
+  return created;
 }
 
 /** A node in the project, at a spot on the canvas. */

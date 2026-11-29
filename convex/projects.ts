@@ -3,7 +3,7 @@ import { internal } from "./_generated/api";
 import { requireProject } from "./lib/access";
 import { userMutation, userQuery } from "./lib/functions";
 import { insertNode } from "./lib/graph";
-import { deleteTabsFor, openTab } from "./lib/tabs";
+import { deleteTabsFor } from "./lib/tabs";
 import { normalizeTitle, UNTITLED } from "./lib/validation";
 
 /** Your projects, most recently changed first. */
@@ -25,7 +25,11 @@ export const get = userQuery({
   },
 });
 
-/** A new project, opened as a tab, with a chat to start in. */
+/**
+ * A new project, with a chat to start in. Its tab opens when you go to it
+ * (the project page opens it), so the New project tab you made it from
+ * turns into it, rather than both showing while the first message sends.
+ */
 export const create = userMutation({
   args: { name: v.optional(v.string()) },
   handler: async (ctx, args) => {
@@ -38,7 +42,6 @@ export const create = userMutation({
       position: { x: 0, y: 0 },
       data: { type: "chat" },
     });
-    await openTab(ctx, ctx.userId, projectId);
     return { projectId, chatId };
   },
 });
