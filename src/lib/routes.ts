@@ -21,6 +21,8 @@ export const routes = {
   project: (projectId: Id<"projects">) => `/p/${projectId}`,
   // A node in focus takes over the project's page; the canvas is under it.
   focus: (projectId: Id<"projects">, nodeId: Id<"nodes">) => `/p/${projectId}?focus=${nodeId}`,
+  // The canvas with the node selected and in view (search results land here).
+  reveal: (projectId: Id<"projects">, nodeId: Id<"nodes">) => `/p/${projectId}?node=${nodeId}`,
 } as const;
 
 /** The project a path is in, if it's a project page. */

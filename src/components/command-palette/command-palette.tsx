@@ -108,7 +108,7 @@ export function CommandPalette() {
         else item.command.run();
         return;
       case "node":
-        return router.push(routes.focus(item.node.projectId, item.node._id));
+        return router.push(routes.reveal(item.node.projectId, item.node._id));
       case "project":
         return router.push(routes.project(item.project._id));
       case "start-chat":

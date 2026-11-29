@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ReactFlow,
   ReactFlowProvider,
@@ -71,10 +71,10 @@ function Canvas({ projectId }: { projectId: Id<"projects"> }) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const reduceMotion = useReducedMotion();
-  const { fitView, screenToFlowPosition } = useReactFlow<CanvasNode>();
+  const { fitView, screenToFlowPosition, getInternalNode, getViewport, setCenter } = useReactFlow<CanvasNode>();
   const { data: nodes, isLoading } = useAuthedConvexQuery(api.nodes.list, { projectId });
   const { data: edges } = useAuthedConvexQuery(api.edges.list, { projectId });
-  const { displayed, setFlowNodes, onNodesChange } = useFlowNodes(nodes);
+  const { flowNodes, displayed, setFlowNodes, onNodesChange } = useFlowNodes(nodes);
   const edits = useCanvasEdits(projectId);
   // Waiting suggestions, drawn over the canvas: ghost nodes, dashed lines, edited documents.
   const previews = useSuggestionPreviews(projectId);
@@ -232,6 +232,26 @@ function Canvas({ projectId }: { projectId: Id<"projects"> }) {
     else router.replace(routes.project(projectId));
     focusedHereRef.current = false;
   }, [router, projectId]);
+
+  // ?node=<id> (a search result): select that node and bring it into view,
+  // then drop the parameter so a reload doesn't jump again. Waits for the
+  // node to be drawn. Syncs the URL into React Flow's viewport, outside React.
+  const revealId = searchParams.get("node");
+  const revealDrawn = !!revealId && flowNodes.some((n) => n.id === revealId);
+  useEffect(() => {
+    if (!revealId || (!revealDrawn && nodes === undefined)) return;
+    const internal = revealDrawn ? getInternalNode(revealId) : undefined;
+    if (internal) {
+      setFlowNodes((all) => all.map((n) => ({ ...n, selected: n.id === revealId })));
+      const { x, y } = internal.internals.positionAbsolute;
+      const width = internal.measured.width ?? internal.width ?? 0;
+      const height = internal.measured.height ?? internal.height ?? 0;
+      // At least readable, never further out than you were.
+      const zoom = Math.max(getViewport().zoom, 0.8);
+      void setCenter(x + width / 2, y + height / 2, { zoom, duration: reduceMotion ? 0 : 300 });
+    }
+    router.replace(routes.project(projectId), { scroll: false });
+  }, [revealId, revealDrawn, nodes, getInternalNode, getViewport, setCenter, setFlowNodes, reduceMotion, router, projectId]);
 
   const canvasShown = !focused && pathname === routes.project(projectId);
   const toggleShortcuts = useCallback(() => setShortcutsOpen((open) => !open), []);
