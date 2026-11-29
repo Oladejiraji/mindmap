@@ -1,15 +1,6 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
-import { documentEditValidator } from "./lib/document";
-import { proposedBranchValidator } from "./lib/proposals";
-
-export const proposalStatusValidator = v.union(
-  v.literal("pending"),
-  v.literal("accepted"),
-  v.literal("rejected"),
-  /** A newer suggestion for the same node replaced it before it was answered. */
-  v.literal("superseded"),
-);
+import { nodeDataValidator } from "./nodeTypes";
 
 export const teamSizeValidator = v.union(
   v.literal("1-10"),
@@ -85,15 +76,16 @@ export default defineSchema({
     .index("by_orgId", ["orgId"])
     .index("by_email_orgId", ["email", "orgId"]),
 
-  threads: defineTable({
+  /** A canvas and everything on it. Who can open it is decided here (lib/access). */
+  projects: defineTable({
     userId: v.string(),
     name: v.string(),
-    updatedAt: v.optional(v.number()),
+    updatedAt: v.number(),
     orgId: v.optional(v.id("organizations")),
     /** How many AI replies are being written in this project right now (its tab shows a spinner). */
     replying: v.optional(v.number()),
   })
-    .index("by_userId", ["userId"])
+    .index("by_userId_and_updatedAt", ["userId", "updatedAt"])
     .searchIndex("search_name", { searchField: "name", filterFields: ["userId"] }),
 
   /**
@@ -102,14 +94,14 @@ export default defineSchema({
    */
   tabs: defineTable({
     userId: v.string(),
-    threadId: v.id("threads"),
+    projectId: v.id("projects"),
     order: v.number(),
     /** Pinned tabs come first and show only their icon. */
     pinned: v.optional(v.boolean()),
   })
     .index("by_userId_and_order", ["userId", "order"])
-    .index("by_userId_and_threadId", ["userId", "threadId"])
-    .index("by_threadId", ["threadId"]),
+    .index("by_userId_and_projectId", ["userId", "projectId"])
+    .index("by_projectId", ["projectId"]),
 
   /**
    * Where each person last was in a project, so coming back (from a tab,
@@ -117,58 +109,87 @@ export default defineSchema({
    */
   projectViews: defineTable({
     userId: v.string(),
-    threadId: v.id("threads"),
-    /** The project URL's query: "view=chat&node=…", "panel=…&tab=chat", or "" for the canvas. */
-    search: v.string(),
+    projectId: v.id("projects"),
+    /** The node in focus, or none for the canvas. */
+    focus: v.optional(v.id("nodes")),
   })
-    .index("by_userId_and_threadId", ["userId", "threadId"])
-    .index("by_threadId", ["threadId"]),
+    .index("by_userId_and_projectId", ["userId", "projectId"])
+    .index("by_projectId", ["projectId"]),
 
+  /**
+   * Something on the canvas: what's needed to draw and connect it, and
+   * nothing more. A type's own content (a document's text, a chat's
+   * messages) lives in that type's table, so editing it doesn't rerun the
+   * canvas. See nodeTypes/.
+   */
   nodes: defineTable({
+    projectId: v.id("projects"),
+    /** Who made it. Access is decided by the project. */
     userId: v.string(),
-    threadId: v.id("threads"),
-    parentId: v.union(v.id("nodes"), v.null()),
     title: v.string(),
-    /** The node's document, as markdown. */
-    content: v.optional(v.string()),
-    /** Goes up by one on every content save. Missing means 0. */
-    contentVersion: v.optional(v.number()),
-    summary: v.optional(v.string()),
-    position: v.optional(
-      v.object({
-        x: v.number(),
-        y: v.number(),
-      }),
-    ),
+    /** Always absolute, also for a group's members. */
+    position: v.object({ x: v.number(), y: v.number() }),
+    /** Missing means the type's default size. */
+    size: v.optional(v.object({ width: v.number(), height: v.number() })),
+    /** The group it belongs to. */
+    groupId: v.optional(v.id("nodes")),
+    data: nodeDataValidator,
+    /** Deleted, but kept so restore and undo bring it back with its id. Removed for good later (purge). */
+    deletedAt: v.optional(v.number()),
+    /** Deleted because its group was, so restoring the group brings it back too. */
+    deletedWithGroup: v.optional(v.boolean()),
   })
-    .index("by_threadId", ["threadId"])
-    .index("by_parentId", ["parentId"])
-    .index("by_userId_and_threadId", ["userId", "threadId"])
-    // For search: one searched field per index, so titles and documents each get one.
-    .searchIndex("search_title", { searchField: "title", filterFields: ["userId"] })
+    .index("by_projectId_and_deletedAt", ["projectId", "deletedAt"])
+    .index("by_groupId_and_deletedAt", ["groupId", "deletedAt"])
+    .index("by_deletedAt", ["deletedAt"])
+    .searchIndex("search_title", { searchField: "title", filterFields: ["userId"] }),
+
+  /** A connection: `to` reads `from`. Only types that receive can be `to` (nodeTypes/). */
+  edges: defineTable({
+    projectId: v.id("projects"),
+    userId: v.string(),
+    from: v.id("nodes"),
+    to: v.id("nodes"),
+    deletedAt: v.optional(v.number()),
+    /**
+     * Deleted along with a node, at that node's `deletedAt`, so restoring
+     * the node brings it back too. Not set when it was removed on its own.
+     */
+    deletedWithNode: v.optional(v.boolean()),
+  })
+    .index("by_projectId_and_deletedAt", ["projectId", "deletedAt"])
+    .index("by_to_and_deletedAt", ["to", "deletedAt"])
+    .index("by_from_and_deletedAt", ["from", "deletedAt"])
+    .index("by_deletedAt", ["deletedAt"]),
+
+  /** A document node's text. */
+  documents: defineTable({
+    projectId: v.id("projects"),
+    userId: v.string(),
+    nodeId: v.id("nodes"),
+    /** Markdown. */
+    content: v.string(),
+    /** Goes up by one on every save, so an AI edit made against an older version is out of date. */
+    version: v.number(),
+  })
+    .index("by_nodeId", ["nodeId"])
     .searchIndex("search_content", { searchField: "content", filterFields: ["userId"] }),
 
+  /** A node's AI thread. Any node type can have one; a chat node's card is its thread. */
   chats: defineTable({
+    projectId: v.id("projects"),
     nodeId: v.id("nodes"),
     isStreaming: v.optional(v.boolean()),
   }).index("by_nodeId", ["nodeId"]),
 
+  /** Append-only: no edits or deletes once a message is finished. */
   messages: defineTable({
+    projectId: v.id("projects"),
     chatId: v.id("chats"),
     role: v.union(v.literal("user"), v.literal("assistant")),
     content: v.string(),
     index: v.number(),
     isStreaming: v.optional(v.boolean()),
-    /** While streaming: the model has started writing a document edit. Cleared when the reply finishes. */
-    draftingEdit: v.optional(v.boolean()),
-    /**
-     * While the model writes its suggestion: what's arrived so far (the
-     * reason, how many edits, the branch titles), so the chat can fill in
-     * the card as it comes. Cleared when the reply finishes.
-     */
-    draftSuggestion: v.optional(
-      v.object({ reason: v.optional(v.string()), edits: v.number(), branches: v.array(v.string()) }),
-    ),
     /**
      * A reply that ended early: the model call failed, or the user stopped
      * it. The text written so far is kept. Failed replies are left out of
@@ -176,31 +197,4 @@ export default defineSchema({
      */
     interrupted: v.optional(v.union(v.literal("failed"), v.literal("stopped"))),
   }).index("by_chatId_and_index", ["chatId", "index"]),
-
-  /**
-   * What the AI suggested in a reply in a node's chat: edits to the node's
-   * document, new branches under it, or both (see lib/proposals). The user
-   * accepts (all or part) or rejects it. Document edits only apply to the
-   * version they were made against: if it changed since, it's out of date.
-   */
-  proposals: defineTable({
-    nodeId: v.id("nodes"),
-    /** The assistant message that made the suggestion. */
-    messageId: v.id("messages"),
-    /** The node's contentVersion when the AI read the document. */
-    baseVersion: v.number(),
-    /** One line on why, shown to the user. */
-    reason: v.string(),
-    /** Edits to the document. Empty when it only adds branches. */
-    edits: v.array(documentEditValidator),
-    /** New children of the node, each with a starting document. */
-    branches: v.optional(v.array(proposedBranchValidator)),
-    status: proposalStatusValidator,
-    /** Accepted without these edits (indices into `edits`). */
-    skipped: v.optional(v.array(v.number())),
-    /** Accepted without these branches (indices into `branches`). */
-    skippedBranches: v.optional(v.array(v.number())),
-  })
-    .index("by_nodeId_and_status", ["nodeId", "status"])
-    .index("by_messageId", ["messageId"]),
 });

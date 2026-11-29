@@ -134,7 +134,7 @@ Costs, all small:
 
 ### Delete and undo
 
-- **Delete sets `deletedAt` and doesn't remove rows.** A node's connections are marked with it.
+- **Delete sets `deletedAt` and doesn't remove rows.** A node's connections are marked with it (`deletedWithNode`), and a deleted group's members too (`deletedWithGroup`). The explicit mark is what restore goes by: something removed on its own, even in the same millisecond, stays removed.
 - **Restore and undo clear the mark**, so every id that points at the node (connections, messages, suggestions) still works.
 - **A scheduled job removes marked rows for good after a while**, along with their stored files. A trash view comes almost free.
 - **Queries skip marked rows** through `deletedAt` in their indexes.
