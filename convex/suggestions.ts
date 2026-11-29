@@ -104,8 +104,8 @@ export const pendingByProject = userQuery({
 export type Accepted = {
   created: Id<"nodes">[];
   edges: Id<"edges">[];
-  /** Each edited document as it was before. */
-  documents: { nodeId: Id<"nodes">; before: string }[];
+  /** Each edited document as it was before, and after. */
+  documents: { nodeId: Id<"nodes">; before: string; after: string }[];
 };
 
 export const accept = userMutation({
@@ -159,7 +159,7 @@ export const accept = userMutation({
           if (err instanceof DocumentEditError) throw new ConvexError(err.message);
           throw err;
         }
-        accepted.documents.push({ nodeId: op.nodeId, before: document.content });
+        accepted.documents.push({ nodeId: op.nodeId, before: document.content, after: content });
         await writeDocument(ctx, document, content);
       }
     }

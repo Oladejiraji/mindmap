@@ -3,19 +3,23 @@
 import type { Doc } from "@convex/dataModel";
 import { RenderIf } from "@/components/shared/render-if";
 import { MessageBubble } from "../message-bubble";
+import { SuggestionCard, SuggestionPlaceholder, type Suggestion } from "../suggestion-card";
 import { ReplyActions } from "./reply-actions";
 import { ReplyInterrupted } from "./reply-interrupted";
 import { ReplySteps } from "./reply-steps";
 
-/** One message, with what came with it: context steps, Try again, actions. */
+/** One message, with what came with it: context steps, a suggestion, Try again, actions. */
 export function MessageItem({
   message,
+  suggestion,
   priorMessages,
   reads,
   onRetry,
   onBranch,
 }: {
   message: Doc<"messages">;
+  /** The changes this reply suggested, if any. */
+  suggestion?: Suggestion;
   /** How many messages came before it in its node. */
   priorMessages: number;
   /** Shows the context steps above a reply. */
@@ -34,6 +38,10 @@ export function MessageItem({
         <ReplySteps reads={reads ?? []} priorMessages={priorMessages} />
       </RenderIf>
       <MessageBubble message={message} />
+      {suggestion && <SuggestionCard suggestion={suggestion} />}
+      <RenderIf condition={!suggestion && !!message.isStreaming && !!message.draftingSuggestion}>
+        <SuggestionPlaceholder draft={message.draftSuggestion} />
+      </RenderIf>
       <RenderIf condition={message.interrupted !== undefined}>
         <ReplyInterrupted failed={message.interrupted === "failed"} onRetry={onRetry} />
       </RenderIf>

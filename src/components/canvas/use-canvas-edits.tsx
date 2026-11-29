@@ -39,6 +39,8 @@ export function useCanvasEdits(projectId: Id<"projects">) {
   const regroup = useMutation(api.groups.regroup);
   const moveGroup = useMutation(api.groups.move);
   const setLook = useMutation(api.groups.setLook);
+  const acceptSuggestion = useMutation(api.suggestions.accept);
+  const saveDocument = useMutation(api.documents.save);
 
   return useMemo(() => {
     const failed = (what: string) => (err: unknown) => {
@@ -162,6 +164,28 @@ export function useCanvasEdits(projectId: Id<"projects">) {
         });
       },
 
+      /**
+       * Accepts a suggestion's kept changes. Undo takes them back: the new
+       * nodes and connections go, edited documents return to how they were.
+       * Throws if it couldn't be accepted, so the card can say why.
+       */
+      acceptSuggestion: async (suggestionId: Id<"suggestions">, skip: number[]) => {
+        const accepted = await acceptSuggestion({ suggestionId, skip });
+        stack.push({
+          label: "accept that",
+          undo: async () => {
+            if (accepted.created.length > 0) await removeNodes({ nodeIds: accepted.created });
+            for (const edgeId of accepted.edges) await disconnect({ edgeId });
+            for (const doc of accepted.documents) await saveDocument({ nodeId: doc.nodeId, content: doc.before });
+          },
+          redo: async () => {
+            if (accepted.created.length > 0) await restoreNodes({ nodeIds: accepted.created });
+            for (const edgeId of accepted.edges) await restoreEdge({ edgeId });
+            for (const doc of accepted.documents) await saveDocument({ nodeId: doc.nodeId, content: doc.after });
+          },
+        });
+      },
+
       setLook: async (groupId: NodeId, from: "loose" | "box" | "stack", to: "loose" | "box" | "stack") => {
         if (!(await succeeded(setLook({ groupId, look: to }), "change the group"))) return;
         stack.push({
@@ -187,6 +211,8 @@ export function useCanvasEdits(projectId: Id<"projects">) {
     regroup,
     moveGroup,
     setLook,
+    acceptSuggestion,
+    saveDocument,
   ]);
 }
 

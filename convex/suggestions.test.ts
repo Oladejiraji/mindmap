@@ -103,7 +103,7 @@ describe("accept", () => {
     const accepted = await alice.mutation(api.suggestions.accept, { suggestionId });
 
     const [decision] = await nodesNamed("Decision");
-    expect(accepted).toMatchObject({ created: [decision._id], documents: [{ nodeId: docId, before: "Free\n\nTeam $24" }] });
+    expect(accepted).toMatchObject({ created: [decision._id], documents: [{ nodeId: docId, before: "Free\n\nTeam $24", after: "Free\n\nTeam $18" }] });
     expect(await alice.query(api.documents.get, { nodeId: decision._id })).toMatchObject({ content: "We pick $18" });
     expect(await alice.query(api.documents.get, { nodeId: docId })).toEqual({ content: "Free\n\nTeam $18", version: 2 });
     const edges = await alice.query(api.edges.list, { projectId });

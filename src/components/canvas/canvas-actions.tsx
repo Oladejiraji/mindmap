@@ -19,6 +19,8 @@ export type CanvasActions = {
   setLook: (groupId: Id<"nodes">, look: "loose" | "box") => void;
   /** Removes the group, keeping its members. */
   ungroup: (groupId: Id<"nodes">) => void;
+  /** Accepts a suggestion without the skipped changes, as one undo step. Rejects if it couldn't. */
+  acceptSuggestion: (suggestionId: Id<"suggestions">, skip: number[]) => Promise<void>;
 };
 
 const CanvasActionsContext = createContext<CanvasActions | null>(null);

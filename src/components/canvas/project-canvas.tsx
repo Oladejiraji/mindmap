@@ -113,6 +113,7 @@ function Canvas({ projectId }: { projectId: Id<"projects"> }) {
         if (node?.data.type === "group") void edits.setLook(groupId, node.data.look, look);
       },
       ungroup: (groupId) => void edits.ungroup(groupId),
+      acceptSuggestion: (suggestionId, skip) => edits.acceptSuggestion(suggestionId, skip),
     }),
     [router, projectId, renameNode, byId, edits],
   );

@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { useMutation } from "convex/react";
 import type { Id } from "@convex/dataModel";
 import { api } from "@convex/api";
@@ -16,7 +16,7 @@ import { MessageItem } from "./message-item";
  * Every chat renders messages through this, so they all show the same
  * things. The chat around it (a card, focus) owns the layout, scrolling
  * and composer.
- * TODO(canvas-graph step 4): the suggestion a reply made.
+ * Each reply shows the changes it suggested, if any.
  */
 export function NodeConversation({
   nodeId,
@@ -47,6 +47,11 @@ export function NodeConversation({
   live?: boolean;
 }) {
   const { data: messages, isLoading } = useAuthedConvexQuery(api.messages.listByNode, { nodeId });
+  const { data: suggestionList } = useAuthedConvexQuery(api.suggestions.listByNode, { nodeId });
+  const suggestions = useMemo(
+    () => new Map((suggestionList ?? []).map((s) => [s.messageId as string, s])),
+    [suggestionList],
+  );
   const retryReply = useMutation(api.chat.retry);
   const retry = () => {
     retryReply({ nodeId }).catch((err) => handleError(err, "Couldn't try again"));
@@ -59,6 +64,7 @@ export function NodeConversation({
     <MessageItem
       key={message._id}
       message={message}
+      suggestion={suggestions.get(message._id)}
       priorMessages={i}
       reads={reads}
       // Only the last reply can be tried again.
