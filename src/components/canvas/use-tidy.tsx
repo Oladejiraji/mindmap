@@ -62,7 +62,8 @@ export function useTidy({
   );
 
   return useCallback(() => {
-    const onScreen = getNodes();
+    // Not the ghosts of a waiting suggestion: they're placed already, and not saved.
+    const onScreen = getNodes().filter((n) => n.type === "card" || n.type === "group");
     if (onScreen.length === 0) return;
     const laidOut = tidyLayout(
       onScreen.map((n) => ({

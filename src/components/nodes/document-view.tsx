@@ -3,19 +3,23 @@
 import { useMutation } from "convex/react";
 import { api } from "@convex/api";
 import { NodeContent } from "@/components/canvas/nodes/node-content";
+import { useDocumentPreview } from "@/components/canvas/suggestion-previews";
 import { NodeDocumentEditor } from "@/components/editor/node-document-editor";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAuthedConvexQuery } from "@/lib/use-authed-query";
+import { DocumentPreview } from "./document-preview";
 import type { NodeViewProps } from "./views";
 
 /**
  * A document node. In its card: the document, which turns into a bare
  * editor on click. Full screen: the full editor, with its selection
- * toolbar.
+ * toolbar. While a suggestion editing it is previewed, either way: the
+ * document as it would be, read-only.
  */
 export function DocumentView({ node, mode }: NodeViewProps) {
   const { data: document } = useAuthedConvexQuery(api.documents.get, { nodeId: node._id });
   const save = useMutation(api.documents.save);
+  const preview = useDocumentPreview(node._id);
 
   if (!document) {
     return (
@@ -25,6 +29,8 @@ export function DocumentView({ node, mode }: NodeViewProps) {
       </div>
     );
   }
+
+  if (preview) return <DocumentPreview preview={preview} wide={mode === "focus"} />;
 
   if (mode === "focus") {
     return (

@@ -31,6 +31,7 @@ import { useAuthedConvexQuery } from "@/lib/use-authed-query";
 import { CanvasActionsProvider, type CanvasActions } from "./canvas-actions";
 import { CanvasShortcuts } from "./canvas-shortcuts";
 import { FocusView } from "./focus-view";
+import { GhostCard } from "./ghost-card";
 import { GroupCard } from "./group-card";
 import { NodeCard } from "./node-card";
 import { useCanvasCommands } from "./use-canvas-commands";
@@ -38,6 +39,7 @@ import { useCanvasDrag } from "./use-canvas-drag";
 import { useCanvasEdits } from "./use-canvas-edits";
 import { useCanvasKeys, type CanvasKeyActions } from "./use-canvas-keys";
 import { useFlowNodes, type CanvasNode } from "./use-flow-nodes";
+import { DocumentPreviewsProvider, useSuggestionPreviews } from "./suggestion-previews";
 import { useTidy } from "./use-tidy";
 import { ZoomControls } from "./zoom-controls";
 
@@ -49,7 +51,7 @@ import { ZoomControls } from "./zoom-controls";
  * be undone.
  */
 
-const nodeTypes: NodeTypes = { card: NodeCard, group: GroupCard };
+const nodeTypes: NodeTypes = { card: NodeCard, group: GroupCard, ghost: GhostCard };
 
 /** The types you add by hand. */
 type NewNodeType = "chat" | "document";
@@ -74,6 +76,8 @@ function Canvas({ projectId }: { projectId: Id<"projects"> }) {
   const { data: edges } = useAuthedConvexQuery(api.edges.list, { projectId });
   const { displayed, setFlowNodes, onNodesChange } = useFlowNodes(nodes);
   const edits = useCanvasEdits(projectId);
+  // Waiting suggestions, drawn over the canvas: ghost nodes, dashed lines, edited documents.
+  const previews = useSuggestionPreviews(projectId);
   const renameNode = useMutation(api.nodes.rename);
   const [selectedIds, setSelectedIds] = useState<Id<"nodes">[]>([]);
   const [selectedEdgeIds, setSelectedEdgeIds] = useState<ReadonlySet<string>>(new Set());
@@ -153,6 +157,9 @@ function Canvas({ projectId }: { projectId: Id<"projects"> }) {
       })),
     [edges, upstream, selectedEdgeIds],
   );
+  // React Flow draws the ghosts too; they're not in its state, so nothing about them is saved.
+  const allNodes = useMemo(() => [...displayed, ...previews.ghosts] as CanvasNode[], [displayed, previews.ghosts]);
+  const allEdges = useMemo(() => [...flowEdges, ...previews.edges], [flowEdges, previews.edges]);
   // Connections come from Convex, not React Flow's state: only their selection is kept here.
   const onEdgesChange: OnEdgesChange = useCallback((changes) => {
     const selects = changes.filter((c) => c.type === "select");
@@ -276,51 +283,53 @@ function Canvas({ projectId }: { projectId: Id<"projects"> }) {
       className="@container relative h-full w-full overflow-hidden"
     >
       <CanvasActionsProvider value={actions}>
-        {/* The canvas stays mounted under a node in focus, so zoom and pan survive. */}
-        <div inert={!!focused} className="absolute inset-0">
-          <ReactFlow<CanvasNode>
-            nodes={displayed}
-            edges={flowEdges}
-            onNodesChange={onNodesChange}
-            onEdgesChange={onEdgesChange}
-            onNodeDragStart={onNodeDragStart}
-            onNodeDrag={onNodeDrag}
-            onNodeDragStop={onNodeDragStop}
-            onSelectionChange={onSelectionChange}
-            onConnect={onConnect}
-            onConnectEnd={onConnectEnd}
-            isValidConnection={isValidConnection}
-            // ⌘-click (Ctrl-click) on empty canvas: a chat there.
-            onPaneClick={(e) => {
-              if (e.metaKey || e.ctrlKey) addNode("chat", { x: e.clientX, y: e.clientY });
-            }}
-            nodeTypes={nodeTypes}
-            fitView={!savedViewport}
-            fitViewOptions={{ padding: 0.4 }}
-            defaultViewport={savedViewport ?? undefined}
-            onMoveEnd={(_, viewport) => setStorageItem(viewportKey, viewport)}
-            // Shift-click (or ⌘/Ctrl-click) adds to the selection; Shift-drag
-            // on empty canvas draws a selection box.
-            multiSelectionKeyCode={["Shift", "Meta", "Control"]}
-            // Deleting goes through the server (and undo), not React Flow's own removal.
-            deleteKeyCode={null}
-            proOptions={{ hideAttribution: true }}
-          >
-            <ZoomControls onTidy={tidy} />
-            <MiniMap
-              nodeStrokeWidth={3}
-              zoomable
-              pannable
-              className="bg-muted/50! border! border-border! rounded-xl! shadow-default!"
-            />
-          </ReactFlow>
-          <CanvasShortcuts expanded={shortcutsOpen} onExpandedChange={setShortcutsOpen} />
-        </div>
-        <RenderIf condition={!!focused}>
-          <div className="absolute inset-0 z-30 bg-background bg-(image:--gradient-panel) motion-safe:animate-in motion-safe:fade-in-0 motion-safe:zoom-in-98">
-            {focused && <FocusView node={focused} onLeave={leaveFocus} />}
+        <DocumentPreviewsProvider value={previews.documents}>
+          {/* The canvas stays mounted under a node in focus, so zoom and pan survive. */}
+          <div inert={!!focused} className="absolute inset-0">
+            <ReactFlow<CanvasNode>
+              nodes={allNodes}
+              edges={allEdges}
+              onNodesChange={onNodesChange}
+              onEdgesChange={onEdgesChange}
+              onNodeDragStart={onNodeDragStart}
+              onNodeDrag={onNodeDrag}
+              onNodeDragStop={onNodeDragStop}
+              onSelectionChange={onSelectionChange}
+              onConnect={onConnect}
+              onConnectEnd={onConnectEnd}
+              isValidConnection={isValidConnection}
+              // ⌘-click (Ctrl-click) on empty canvas: a chat there.
+              onPaneClick={(e) => {
+                if (e.metaKey || e.ctrlKey) addNode("chat", { x: e.clientX, y: e.clientY });
+              }}
+              nodeTypes={nodeTypes}
+              fitView={!savedViewport}
+              fitViewOptions={{ padding: 0.4 }}
+              defaultViewport={savedViewport ?? undefined}
+              onMoveEnd={(_, viewport) => setStorageItem(viewportKey, viewport)}
+              // Shift-click (or ⌘/Ctrl-click) adds to the selection; Shift-drag
+              // on empty canvas draws a selection box.
+              multiSelectionKeyCode={["Shift", "Meta", "Control"]}
+              // Deleting goes through the server (and undo), not React Flow's own removal.
+              deleteKeyCode={null}
+              proOptions={{ hideAttribution: true }}
+            >
+              <ZoomControls onTidy={tidy} />
+              <MiniMap
+                nodeStrokeWidth={3}
+                zoomable
+                pannable
+                className="bg-muted/50! border! border-border! rounded-xl! shadow-default!"
+              />
+            </ReactFlow>
+            <CanvasShortcuts expanded={shortcutsOpen} onExpandedChange={setShortcutsOpen} />
           </div>
-        </RenderIf>
+          <RenderIf condition={!!focused}>
+            <div className="absolute inset-0 z-30 bg-background bg-(image:--gradient-panel) motion-safe:animate-in motion-safe:fade-in-0 motion-safe:zoom-in-98">
+              {focused && <FocusView node={focused} onLeave={leaveFocus} />}
+            </div>
+          </RenderIf>
+        </DocumentPreviewsProvider>
       </CanvasActionsProvider>
     </div>
   );
