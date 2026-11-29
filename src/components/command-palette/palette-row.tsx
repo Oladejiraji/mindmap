@@ -2,10 +2,10 @@
 
 import type { ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
-import { BranchIcon } from "@/lib/svg";
 import type { PaletteItem } from "@/lib/commands/palette-items";
 import { shortcutCombo } from "@/lib/shortcuts";
 import { FolderPlusIcon } from "@/components/icons/folder-icons";
+import { LeafNodeIcon } from "@/components/icons/node-icons";
 import { NodeTabIcon } from "@/components/icons/node-tab-icon";
 import { RenderIf } from "@/components/shared/render-if";
 import { Kbd } from "@/components/ui/kbd";
@@ -42,7 +42,7 @@ export function PaletteRow({
         active && "bg-foreground/6",
       )}
     >
-      <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-foreground/5 text-fg-tertiary [&_svg]:size-4">
+      <span className="flex size-7 shrink-0 items-center justify-center text-fg-tertiary [&_svg]:size-4">
         {icon}
       </span>
       <span className="flex min-h-7 min-w-0 flex-1 flex-col justify-center gap-0.5">
@@ -75,7 +75,7 @@ function describe(item: PaletteItem): { icon: ReactNode; title: string; detail?:
     }
     case "node":
       return {
-        icon: <BranchIcon pathClassName="fill-fg-tertiary" />,
+        icon: <LeafNodeIcon />,
         title: item.node.title,
         detail: item.node.snippet ?? undefined,
         aside: <span className="max-w-40 truncate text-caption-lg text-fg-tertiary">{item.node.project}</span>,

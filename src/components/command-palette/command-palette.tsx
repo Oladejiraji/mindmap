@@ -16,6 +16,7 @@ import { paletteGroups, type PaletteItem, type SearchResults } from "@/lib/comma
 import type { Command } from "@/lib/commands/types";
 import { useAuthedConvexQuery } from "@/lib/use-authed-query";
 import { routes } from "@/lib/routes";
+import { useElementHeight } from "@/hooks/use-element-height";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { RenderIf } from "@/components/shared/render-if";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -43,6 +44,7 @@ export function CommandPalette() {
   // field, a popover) keeps the focus, instead of it going back.
   const pickedRef = useRef(false);
   const listId = useId();
+  const [contentRef, contentHeight] = useElementHeight();
   useGlobalCommands();
 
   // ⌘K from anywhere, typing included: it's the way in.
@@ -140,71 +142,75 @@ export function CommandPalette() {
               return restore;
             }}
             aria-label="Commands and search"
-            className="corner-squircle fixed top-[18vh] left-1/2 z-50 flex max-h-[60vh] w-[calc(100vw-32px)] max-w-140 -translate-x-1/2 flex-col rounded-4xl bg-surface-modal p-1.5 shadow-large outline-none transition-[opacity,scale] duration-150 ease-out data-starting-style:scale-[0.98] data-starting-style:opacity-0 data-ending-style:opacity-0 motion-reduce:transition-opacity"
+            // Sized to what's inside, so its height can animate as results change.
+            style={{ height: contentHeight }}
+            className="corner-squircle fixed top-[18vh] left-1/2 z-50 w-[calc(100vw-32px)] max-w-160 -translate-x-1/2 overflow-hidden rounded-4xl bg-surface-modal shadow-large outline-none transition-[height,opacity,scale] duration-200 ease-out data-starting-style:scale-[0.98] data-starting-style:opacity-0 data-ending-style:opacity-0 motion-reduce:transition-opacity"
           >
-            <div className="flex items-center gap-2 px-3 py-2">
-              <Search className="size-4 shrink-0 text-fg-tertiary" />
-              <input
-                ref={inputRef}
-                value={query}
-                onChange={(e) => {
-                  setQuery(e.target.value);
-                  moveTo(0);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "ArrowDown") {
-                    e.preventDefault();
-                    moveTo(Math.min(current + 1, items.length - 1));
-                  } else if (e.key === "ArrowUp") {
-                    e.preventDefault();
-                    moveTo(Math.max(current - 1, 0));
-                  } else if (e.key === "Enter" && items[current]) {
-                    e.preventDefault();
-                    pick(items[current]);
-                  }
-                }}
-                placeholder="Type a command or search…"
-                role="combobox"
-                aria-expanded
-                aria-controls={listId}
-                aria-activedescendant={items[current] ? `${listId}-${current}` : undefined}
-                className="min-w-0 flex-1 bg-transparent text-body-sm text-fg-primary outline-none placeholder:text-fg-tertiary"
-              />
+            <div ref={contentRef} className="flex max-h-[44vh] flex-col p-1.5">
+              <div className="flex items-center gap-2 px-3 py-2">
+                <Search className="size-4 shrink-0 text-fg-tertiary" />
+                <input
+                  ref={inputRef}
+                  value={query}
+                  onChange={(e) => {
+                    setQuery(e.target.value);
+                    moveTo(0);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "ArrowDown") {
+                      e.preventDefault();
+                      moveTo(Math.min(current + 1, items.length - 1));
+                    } else if (e.key === "ArrowUp") {
+                      e.preventDefault();
+                      moveTo(Math.max(current - 1, 0));
+                    } else if (e.key === "Enter" && items[current]) {
+                      e.preventDefault();
+                      pick(items[current]);
+                    }
+                  }}
+                  placeholder="Type a command or search…"
+                  role="combobox"
+                  aria-expanded
+                  aria-controls={listId}
+                  aria-activedescendant={items[current] ? `${listId}-${current}` : undefined}
+                  className="min-w-0 flex-1 bg-transparent text-body-sm text-fg-primary outline-none placeholder:text-fg-tertiary"
+                />
+              </div>
+
+              <RenderIf condition={loading}>
+                <LoadingRows />
+              </RenderIf>
+
+              <ul
+                ref={listRef}
+                id={listId}
+                role="listbox"
+                aria-label="Results"
+                className="relative flex min-h-0 flex-col gap-0.5 overflow-y-auto overscroll-contain [scrollbar-gutter:stable] [&::-webkit-scrollbar]:w-1 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-foreground/12 [&::-webkit-scrollbar-track]:bg-transparent supports-[-moz-appearance:none]:[scrollbar-color:color-mix(in_oklab,var(--color-foreground)_12%,transparent)_transparent] supports-[-moz-appearance:none]:[scrollbar-width:thin]"
+              >
+                {groups.map((group, g) => (
+                  <li key={group.label} role="presentation" className="flex flex-col gap-0.5">
+                    <p className="px-3 pt-2 pb-1 text-caption-lg text-fg-tertiary">{group.label}</p>
+                    <ul role="group" aria-label={group.label} className="flex flex-col gap-0.5">
+                      {group.items.map((item, n) => {
+                        const i = starts[g] + n;
+                        return (
+                          <PaletteRow
+                            key={item.key}
+                            id={`${listId}-${i}`}
+                            item={item}
+                            terms={item.kind === "command" ? typedTerms : resultTerms}
+                            active={i === current}
+                            onHover={() => i !== current && setHighlight(i)}
+                            onPick={() => pick(item)}
+                          />
+                        );
+                      })}
+                    </ul>
+                  </li>
+                ))}
+              </ul>
             </div>
-
-            <RenderIf condition={loading}>
-              <LoadingRows />
-            </RenderIf>
-
-            <ul
-              ref={listRef}
-              id={listId}
-              role="listbox"
-              aria-label="Results"
-              className="relative flex min-h-0 flex-col gap-0.5 overflow-y-auto overscroll-contain"
-            >
-              {groups.map((group, g) => (
-                <li key={group.label} role="presentation" className="flex flex-col gap-0.5">
-                  <p className="px-3 pt-2 pb-1 text-caption-lg text-fg-tertiary">{group.label}</p>
-                  <ul role="group" aria-label={group.label} className="flex flex-col gap-0.5">
-                    {group.items.map((item, n) => {
-                      const i = starts[g] + n;
-                      return (
-                        <PaletteRow
-                          key={item.key}
-                          id={`${listId}-${i}`}
-                          item={item}
-                          terms={item.kind === "command" ? typedTerms : resultTerms}
-                          active={i === current}
-                          onHover={() => i !== current && setHighlight(i)}
-                          onPick={() => pick(item)}
-                        />
-                      );
-                    })}
-                  </ul>
-                </li>
-              ))}
-            </ul>
           </Dialog.Popup>
         </Dialog.Portal>
       </Dialog.Root>
@@ -235,7 +241,9 @@ function LoadingRows() {
     <div aria-hidden className="flex flex-col gap-0.5 pb-1">
       {[0, 1, 2].map((i) => (
         <div key={i} className="flex items-start gap-2.5 px-2 py-1.5">
-          <Skeleton className="size-7 shrink-0 rounded-lg bg-component-hover" />
+          <span className="flex size-7 shrink-0 items-center justify-center">
+            <Skeleton className="size-4 rounded bg-component-hover" />
+          </span>
           <div className="flex flex-1 flex-col gap-1.5 pt-1">
             <Skeleton className="h-3 w-40 rounded bg-component-hover" />
             <Skeleton className="h-2.5 w-3/4 rounded bg-component-hover" />

@@ -71,7 +71,7 @@ function PageTab() {
     <div className="flex h-10 shrink-0 items-end">
       {page && (
         <div className="corner-squircle mb-1 flex h-8 w-42 items-center gap-2 rounded-xl bg-transparent-hover pl-3 text-body-sm text-fg-primary">
-          {page.icon}
+          <span className="flex shrink-0 text-fg-secondary">{page.icon}</span>
           <span className="truncate">{page.title}</span>
         </div>
       )}
