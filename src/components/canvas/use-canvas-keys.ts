@@ -36,7 +36,9 @@ export function useCanvasKeys(enabled: boolean, actions: CanvasKeyActions) {
   useEffect(() => {
     if (!enabled) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.altKey || !onCanvas()) return;
+      // Already handled, like Enter saving a title: by the time it gets
+      // here the field may have closed, so it'd look like a canvas key.
+      if (e.defaultPrevented || e.altKey || !onCanvas()) return;
       const run = (action: (() => void) | undefined) => {
         if (!action) return;
         e.preventDefault();
