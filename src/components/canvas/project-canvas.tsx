@@ -11,9 +11,9 @@ import {
   type IsValidConnection,
   type NodeTypes,
   type OnConnectEnd,
+  type OnEdgesChange,
   type OnSelectionChangeFunc,
   type Viewport,
-  type XYPosition,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -33,27 +33,32 @@ import { CanvasShortcuts } from "./canvas-shortcuts";
 import { FocusView } from "./focus-view";
 import { GroupCard } from "./group-card";
 import { NodeCard } from "./node-card";
-import { useCanvasDrag } from "./use-canvas-drag";
 import { useCanvasCommands } from "./use-canvas-commands";
-import { useCanvasKeys } from "./use-canvas-keys";
+import { useCanvasDrag } from "./use-canvas-drag";
+import { useCanvasEdits } from "./use-canvas-edits";
+import { useCanvasKeys, type CanvasKeyActions } from "./use-canvas-keys";
 import { useFlowNodes, type CanvasNode } from "./use-flow-nodes";
+import { useTidy } from "./use-tidy";
 import { ZoomControls } from "./zoom-controls";
 
 /*
  * A project's canvas: its nodes as cards where they were put, and the
  * connections between them. Everything comes from two live queries
  * (nodes.list, edges.list), so any change, from here or anywhere, shows
- * up on its own.
+ * up on its own. Changes made here go through useCanvasEdits, so each can
+ * be undone.
  */
 
 const nodeTypes: NodeTypes = { card: NodeCard, group: GroupCard };
 
 /** The types you add by hand. */
 type NewNodeType = "chat" | "document";
+type Point = { x: number; y: number };
 
 export function ProjectCanvas({ projectId }: { projectId: Id<"projects"> }) {
   return (
-    <ReactFlowProvider>
+    // Keyed by project: each canvas has its own React Flow state and undo history.
+    <ReactFlowProvider key={projectId}>
       <Canvas projectId={projectId} />
     </ReactFlowProvider>
   );
@@ -64,23 +69,18 @@ function Canvas({ projectId }: { projectId: Id<"projects"> }) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const reduceMotion = useReducedMotion();
-  const { fitView, screenToFlowPosition } = useReactFlow();
+  const { fitView, screenToFlowPosition } = useReactFlow<CanvasNode>();
   const { data: nodes, isLoading } = useAuthedConvexQuery(api.nodes.list, { projectId });
   const { data: edges } = useAuthedConvexQuery(api.edges.list, { projectId });
   const { displayed, setFlowNodes, onNodesChange } = useFlowNodes(nodes);
-  const createNode = useMutation(api.nodes.create);
-  const connectNodes = useMutation(api.edges.connect);
-  const resizeNode = useMutation(api.nodes.resize);
+  const edits = useCanvasEdits(projectId);
   const renameNode = useMutation(api.nodes.rename);
-  const removeNodes = useMutation(api.nodes.remove);
-  const createGroup = useMutation(api.groups.create);
-  const ungroupNodes = useMutation(api.groups.ungroup);
-  const setGroupLook = useMutation(api.groups.setLook);
   const [selectedIds, setSelectedIds] = useState<Id<"nodes">[]>([]);
+  const [selectedEdgeIds, setSelectedEdgeIds] = useState<ReadonlySet<string>>(new Set());
   const selectedId = selectedIds.length === 1 ? selectedIds[0] : null;
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   // Where the pointer last was over the canvas, on screen: where C and D add a node.
-  const pointerRef = useRef<{ x: number; y: number } | null>(null);
+  const pointerRef = useRef<Point | null>(null);
   const paneRef = useRef<HTMLDivElement>(null);
   // Whether the node in focus was opened from this canvas: then leaving
   // goes back in history, rather than adding another step to it.
@@ -91,44 +91,30 @@ function Canvas({ projectId }: { projectId: Id<"projects"> }) {
   const viewportKey = `viewport:${projectId}`;
   const [savedViewport] = useState(() => getStorageItem<Viewport>(viewportKey));
 
+  const byId = useMemo(() => new Map((nodes ?? []).map((n) => [n._id, n])), [nodes]);
+
   const actions = useMemo<CanvasActions>(
     () => ({
       focus: (nodeId) => {
         focusedHereRef.current = true;
         router.push(routes.focus(projectId, nodeId));
       },
+      // A rename is text, like typing: not an undo step.
       rename: (nodeId, title) => {
         renameNode({ nodeId, title }).catch((err) => handleError(err, "Failed to rename"));
       },
       resize: (nodeId, size, position) => {
-        resizeNode({ nodeId, size, position }).catch((err) => handleError(err, "Failed to resize"));
+        const node = byId.get(nodeId);
+        if (node) void edits.resize(nodeId, { size: node.size ?? null, position: node.position }, { size, position });
       },
-      remove: (nodeIds) => {
-        removeNodes({ nodeIds }).catch((err) => handleError(err, "Failed to delete"));
-      },
+      remove: (nodeIds) => void edits.remove(nodeIds),
       setLook: (groupId, look) => {
-        setGroupLook({ groupId, look }).catch((err) => handleError(err, "Couldn't change the group"));
+        const node = byId.get(groupId);
+        if (node?.data.type === "group") void edits.setLook(groupId, node.data.look, look);
       },
-      ungroup: (groupId) => {
-        ungroupNodes({ groupId }).catch((err) => handleError(err, "Couldn't ungroup"));
-      },
+      ungroup: (groupId) => void edits.ungroup(groupId),
     }),
-    [router, projectId, renameNode, resizeNode, removeNodes, setGroupLook, ungroupNodes],
-  );
-
-  // ⌘G: the selected nodes (two or more, none of them groups) as a group.
-  const groupable = useMemo(() => {
-    const picked = (nodes ?? []).filter((n) => selectedIds.includes(n._id));
-    return picked.length >= 2 && picked.every((n) => n.data.type !== "group") ? picked.map((n) => n._id) : null;
-  }, [nodes, selectedIds]);
-  const groupSelection = useCallback(() => {
-    if (!groupable) return;
-    createGroup({ nodeIds: groupable }).catch((err) => handleError(err, "Couldn't group those"));
-  }, [groupable, createGroup]);
-  // ⇧⌘G: the selected group, ungrouped.
-  const selectedGroup = useMemo(
-    () => nodes?.find((n) => n._id === selectedId && n.data.type === "group")?._id ?? null,
-    [nodes, selectedId],
+    [router, projectId, renameNode, byId, edits],
   );
 
   /**
@@ -137,18 +123,16 @@ function Canvas({ projectId }: { projectId: Id<"projects"> }) {
    * canvas.
    */
   const addNode = useCallback(
-    (type: NewNodeType, at?: { x: number; y: number } | "middle") => {
+    (type: NewNodeType, at?: Point | "middle") => {
       const pane = paneRef.current?.getBoundingClientRect();
       const middle = pane && { x: pane.x + pane.width / 2, y: pane.y + pane.height / 2 };
       const point = at === "middle" ? middle : (at ?? pointerRef.current ?? middle);
       if (!point) return;
       const flow = screenToFlowPosition(point);
       const { width } = NODE_META[type].defaultSize;
-      createNode({ projectId, type, position: { x: flow.x - width / 2, y: flow.y - 20 } }).catch((err) =>
-        handleError(err, "Failed to add a node"),
-      );
+      void edits.addNode({ type, position: { x: flow.x - width / 2, y: flow.y - 20 } });
     },
-    [createNode, projectId, screenToFlowPosition],
+    [edits, screenToFlowPosition],
   );
 
   // What the selected node reads: the lines leading into it, all the way back.
@@ -162,11 +146,25 @@ function Canvas({ projectId }: { projectId: Id<"projects"> }) {
         id: edge._id,
         source: edge.from,
         target: edge.to,
+        selected: selectedEdgeIds.has(edge._id),
         animated: upstream.has(edge._id),
         style: upstream.has(edge._id) ? { stroke: "var(--ring)", strokeWidth: 2 } : undefined,
       })),
-    [edges, upstream],
+    [edges, upstream, selectedEdgeIds],
   );
+  // Connections come from Convex, not React Flow's state: only their selection is kept here.
+  const onEdgesChange: OnEdgesChange = useCallback((changes) => {
+    const selects = changes.filter((c) => c.type === "select");
+    if (selects.length === 0) return;
+    setSelectedEdgeIds((current) => {
+      const next = new Set(current);
+      for (const change of selects) {
+        if (change.selected) next.add(change.id);
+        else next.delete(change.id);
+      }
+      return next;
+    });
+  }, []);
 
   // Only into a node that receives (only those have a left handle), not
   // into itself, and not twice. Loops are refused by the server.
@@ -175,16 +173,10 @@ function Canvas({ projectId }: { projectId: Id<"projects"> }) {
       source !== target && !(edges ?? []).some((edge) => edge.from === source && edge.to === target),
     [edges],
   );
-
   const onConnect = useCallback(
-    ({ source, target }: Connection) => {
-      connectNodes({ from: source as Id<"nodes">, to: target as Id<"nodes"> }).catch((err) =>
-        handleError(err, "Couldn't connect those"),
-      );
-    },
-    [connectNodes],
+    ({ source, target }: Connection) => void edits.connect(source as Id<"nodes">, target as Id<"nodes">),
+    [edits],
   );
-
   // A connection dragged out from a node and dropped on empty canvas: a
   // new chat there, reading that node, its left handle where it was dropped.
   const onConnectEnd: OnConnectEnd = useCallback(
@@ -192,19 +184,18 @@ function Canvas({ projectId }: { projectId: Id<"projects"> }) {
       if (connection.isValid || connection.fromHandle?.type !== "source" || !connection.fromNode) return;
       if (!(event.target as Element).closest(".react-flow__pane")) return;
       const { clientX, clientY } = "changedTouches" in event ? event.changedTouches[0] : event;
-      const flow: XYPosition = screenToFlowPosition({ x: clientX, y: clientY });
+      const flow = screenToFlowPosition({ x: clientX, y: clientY });
       const { height } = NODE_META.chat.defaultSize;
-      createNode({
-        projectId,
+      void edits.addNode({
         type: "chat",
         position: { x: flow.x, y: flow.y - height / 2 },
         connectFrom: connection.fromNode.id as Id<"nodes">,
-      }).catch((err) => handleError(err, "Failed to add a chat"));
+      });
     },
-    [createNode, projectId, screenToFlowPosition],
+    [edits, screenToFlowPosition],
   );
 
-  const { onNodeDragStart, onNodeDrag, onNodeDragStop } = useCanvasDrag(setFlowNodes);
+  const { onNodeDragStart, onNodeDrag, onNodeDragStop } = useCanvasDrag(setFlowNodes, edits);
 
   const onSelectionChange: OnSelectionChangeFunc<CanvasNode> = useCallback(({ nodes: selected }) => {
     setSelectedIds(selected.map((n) => n.data.node._id));
@@ -214,6 +205,16 @@ function Canvas({ projectId }: { projectId: Id<"projects"> }) {
     () => void fitView({ padding: 0.4, duration: reduceMotion ? 0 : 300 }),
     [fitView, reduceMotion],
   );
+  const tidy = useTidy({ edges, setFlowNodes, edits, zoomToFit });
+
+  // ⌘G: the selected nodes (two or more, none of them groups) as a group.
+  const groupable = useMemo(() => {
+    const picked = selectedIds.flatMap((id) => byId.get(id) ?? []);
+    return picked.length >= 2 && picked.every((n) => n.data.type !== "group") ? picked.map((n) => n._id) : null;
+  }, [byId, selectedIds]);
+  const groupSelection = useMemo(() => (groupable ? () => void edits.group(groupable) : undefined), [groupable, edits]);
+  // ⇧⌘G: the selected group, ungrouped.
+  const selectedGroup = selectedId && byId.get(selectedId)?.data.type === "group" ? selectedId : null;
 
   // The node in focus, if it's still there. A group has nothing of its own to show.
   const focusId = searchParams.get("focus");
@@ -226,29 +227,37 @@ function Canvas({ projectId }: { projectId: Id<"projects"> }) {
 
   const canvasShown = !focused && pathname === routes.project(projectId);
   const toggleShortcuts = useCallback(() => setShortcutsOpen((open) => !open), []);
-  const newChat = useCallback(() => addNode("chat"), [addNode]);
-  const newDocument = useCallback(() => addNode("document"), [addNode]);
-  const focusSelected = useMemo(
-    () => (selectedId ? () => actions.focus(selectedId) : undefined),
-    [selectedId, actions],
+
+  const keys = useMemo<CanvasKeyActions>(
+    () => ({
+      onNewChat: () => addNode("chat"),
+      onNewDocument: () => addNode("document"),
+      onFocusSelected: selectedId ? () => actions.focus(selectedId) : undefined,
+      onDelete:
+        selectedIds.length > 0 || selectedEdgeIds.size > 0
+          ? () => void edits.remove(selectedIds, [...selectedEdgeIds] as Id<"edges">[])
+          : undefined,
+      onTidy: tidy,
+      onGroup: groupSelection,
+      onUngroup: selectedGroup ? () => actions.ungroup(selectedGroup) : undefined,
+      onUndo: () => void edits.undo(),
+      onRedo: () => void edits.redo(),
+      onToggleHelp: toggleShortcuts,
+    }),
+    [addNode, selectedId, selectedIds, selectedEdgeIds, actions, edits, tidy, groupSelection, selectedGroup, toggleShortcuts],
   );
-  useCanvasKeys({
-    enabled: canvasShown,
-    onNewChat: newChat,
-    onNewDocument: newDocument,
-    onFocusSelected: focusSelected,
-    onGroup: groupable ? groupSelection : undefined,
-    onUngroup: selectedGroup ? () => actions.ungroup(selectedGroup) : undefined,
-    onToggleHelp: toggleShortcuts,
-  });
+  useCanvasKeys(canvasShown, keys);
   useCanvasCommands({
     projectId,
     nodes,
     selectedId,
     canvasShown,
     actions,
-    groupSelection: groupable ? groupSelection : undefined,
+    groupSelection,
     addNode: (type) => addNode(type, "middle"),
+    tidy,
+    undo: keys.onUndo,
+    redo: keys.onRedo,
     zoomToFit,
     toggleShortcuts,
   });
@@ -272,6 +281,7 @@ function Canvas({ projectId }: { projectId: Id<"projects"> }) {
             nodes={displayed}
             edges={flowEdges}
             onNodesChange={onNodesChange}
+            onEdgesChange={onEdgesChange}
             onNodeDragStart={onNodeDragStart}
             onNodeDrag={onNodeDrag}
             onNodeDragStop={onNodeDragStop}
@@ -292,7 +302,7 @@ function Canvas({ projectId }: { projectId: Id<"projects"> }) {
             deleteKeyCode={null}
             proOptions={{ hideAttribution: true }}
           >
-            <ZoomControls />
+            <ZoomControls onTidy={tidy} />
             <MiniMap
               nodeStrokeWidth={3}
               zoomable

@@ -2,10 +2,8 @@
 
 import { useCallback, useRef, type Dispatch, type SetStateAction } from "react";
 import { useReactFlow, type OnNodeDrag, type XYPosition } from "@xyflow/react";
-import { useMutation } from "convex/react";
 import type { Id } from "@convex/dataModel";
-import { api } from "@convex/api";
-import { handleError } from "@/lib/handle-error";
+import type { CanvasEdits } from "./use-canvas-edits";
 import type { CanvasNode } from "./use-flow-nodes";
 
 /*
@@ -13,12 +11,11 @@ import type { CanvasNode } from "./use-flow-nodes";
  * moves they move with it (here, in React Flow's state), and on drop one
  * groups.move saves them all. Everything else dragged is saved where it
  * was dropped. A member dragged along with its own group isn't moved twice.
+ * Each drop is one undo step.
  */
 
-export function useCanvasDrag(setFlowNodes: Dispatch<SetStateAction<CanvasNode[]>>) {
+export function useCanvasDrag(setFlowNodes: Dispatch<SetStateAction<CanvasNode[]>>, edits: CanvasEdits) {
   const { getNodes } = useReactFlow<CanvasNode>();
-  const moveNodes = useMutation(api.nodes.move);
-  const moveGroup = useMutation(api.groups.move);
   // Where everything was drawn when the drag started (a box is drawn
   // around its members, not where it's stored).
   const startRef = useRef(new Map<string, XYPosition>());
@@ -54,17 +51,13 @@ export function useCanvasDrag(setFlowNodes: Dispatch<SetStateAction<CanvasNode[]
       const movedWith = new Set(groups.map((g) => g.id));
       const loose = dragged.filter((n) => n.type !== "group" && !movedWith.has(n.data.node.groupId ?? ""));
       for (const group of groups) {
-        moveGroup({ groupId: group.id as Id<"nodes">, delta: delta(startRef.current.get(group.id), group.position) }).catch(
-          (err) => handleError(err, "Failed to move the group"),
-        );
+        void edits.moveGroup(group.id as Id<"nodes">, delta(startRef.current.get(group.id), group.position));
       }
-      if (loose.length > 0) {
-        moveNodes({ moves: loose.map((n) => ({ nodeId: n.id as Id<"nodes">, position: n.position })) }).catch((err) =>
-          handleError(err, "Failed to save position"),
-        );
-      }
+      void edits.move(
+        loose.map((n) => ({ nodeId: n.id as Id<"nodes">, from: n.data.node.position, to: n.position })),
+      );
     },
-    [moveGroup, moveNodes],
+    [edits],
   );
 
   return { onNodeDragStart, onNodeDrag, onNodeDragStop };

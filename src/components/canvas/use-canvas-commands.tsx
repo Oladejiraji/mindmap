@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useMutation } from "convex/react";
-import { Group, Keyboard, Maximize, Maximize2, Trash2, Ungroup } from "lucide-react";
+import { Group, Keyboard, Maximize, Maximize2, Redo2, Sparkles, Trash2, Undo2, Ungroup } from "lucide-react";
 import type { Doc, Id } from "@convex/dataModel";
 import { api } from "@convex/api";
 import { useCommands } from "@/lib/commands/registry";
@@ -27,6 +27,9 @@ export function useCanvasCommands({
   actions,
   groupSelection,
   addNode,
+  tidy,
+  undo,
+  redo,
   zoomToFit,
   toggleShortcuts,
 }: {
@@ -40,6 +43,9 @@ export function useCanvasCommands({
   groupSelection?: () => void;
   /** Adds a node in the middle of the canvas. */
   addNode: (type: "chat" | "document") => void;
+  tidy: () => void;
+  undo: () => void;
+  redo: () => void;
   zoomToFit: () => void;
   toggleShortcuts: () => void;
 }) {
@@ -112,6 +118,9 @@ export function useCanvasCommands({
         shortcut: "new-document",
         run: () => addNode("document"),
       },
+      { id: "canvas:tidy", title: "Tidy up", keywords: ["layout", "arrange"], icon: <Sparkles />, shortcut: "tidy", run: tidy },
+      { id: "canvas:undo", title: "Undo", keywords: ["back", "revert"], icon: <Undo2 />, shortcut: "undo", run: undo },
+      { id: "canvas:redo", title: "Redo", keywords: ["again"], icon: <Redo2 />, shortcut: "redo", run: redo },
       { id: "canvas:fit", title: "Zoom to fit", keywords: ["view", "all", "center"], icon: <Maximize />, run: zoomToFit },
       {
         id: "canvas:shortcuts",

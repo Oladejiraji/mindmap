@@ -2,66 +2,65 @@
 
 import { useEffect } from "react";
 
-/**
- * The canvas's keys: C adds a chat, D a document, Enter focuses the
- * selected node, ⌘G groups the selection and ⇧⌘G ungroups, ? shows the
- * shortcut list. Only while you're on the canvas itself (nothing focused,
- * or a card or the pane), not while typing.
- */
-export function useCanvasKeys({
-  enabled,
-  onNewChat,
-  onNewDocument,
-  onFocusSelected,
-  onGroup,
-  onUngroup,
-  onToggleHelp,
-}: {
-  enabled: boolean;
+/** What the canvas's keys do. An undefined action's key does nothing (and stays the browser's). */
+export type CanvasKeyActions = {
+  /** C */
   onNewChat: () => void;
+  /** D */
   onNewDocument: () => void;
-  /** Focuses the selected node. Undefined when there isn't exactly one. */
+  /** Enter: the selected node, full screen. */
   onFocusSelected?: () => void;
-  /** Groups the selection. Undefined when it can't be grouped. */
+  /** Delete or Backspace: what's selected. */
+  onDelete?: () => void;
+  /** L */
+  onTidy: () => void;
+  /** ⌘G */
   onGroup?: () => void;
-  /** Ungroups the selected group. Undefined when no group is selected. */
+  /** ⇧⌘G */
   onUngroup?: () => void;
+  /** ⌘Z */
+  onUndo: () => void;
+  /** ⇧⌘Z */
+  onRedo: () => void;
+  /** ? */
   onToggleHelp: () => void;
-}) {
+};
+
+/**
+ * The canvas's keys (listed in lib/shortcuts' Canvas group). Only while
+ * you're on the canvas itself (nothing focused, or a card or the pane),
+ * never while typing: text has its own undo and its own Backspace.
+ */
+export function useCanvasKeys(enabled: boolean, actions: CanvasKeyActions) {
   // A browser key listener: synchronizing with something outside React.
   useEffect(() => {
     if (!enabled) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.altKey || e.repeat || !onCanvas()) return;
+      if (e.altKey || !onCanvas()) return;
+      const run = (action: (() => void) | undefined) => {
+        if (!action) return;
+        e.preventDefault();
+        action();
+      };
       if (e.metaKey || e.ctrlKey) {
-        if (e.code !== "KeyG") return;
-        const run = e.shiftKey ? onUngroup : onGroup;
-        if (!run) return;
-        e.preventDefault();
-        run();
+        if (e.code === "KeyG") run(e.shiftKey ? actions.onUngroup : actions.onGroup);
+        else if (e.code === "KeyZ") run(e.shiftKey ? actions.onRedo : actions.onUndo);
         return;
       }
-      if (e.key === "?") {
-        e.preventDefault();
-        onToggleHelp();
-      } else if (e.shiftKey) {
-        return;
-      } else if (e.key === "c" || e.key === "C") {
-        e.preventDefault();
-        onNewChat();
-      } else if (e.key === "d" || e.key === "D") {
-        e.preventDefault();
-        onNewDocument();
-      } else if (e.key === "Enter" && onFocusSelected) {
-        // A focused button in a card (its menu) keeps Enter for itself.
-        if (document.activeElement?.tagName === "BUTTON") return;
-        e.preventDefault();
-        onFocusSelected();
-      }
+      if (e.repeat) return;
+      // A focused button in a card (its menu) keeps Enter and Space for itself.
+      const onButton = document.activeElement?.tagName === "BUTTON";
+      if (e.key === "?") run(actions.onToggleHelp);
+      else if (e.shiftKey) return;
+      else if (e.key === "c" || e.key === "C") run(actions.onNewChat);
+      else if (e.key === "d" || e.key === "D") run(actions.onNewDocument);
+      else if (e.key === "l" || e.key === "L") run(actions.onTidy);
+      else if (e.key === "Delete" || e.key === "Backspace") run(actions.onDelete);
+      else if (e.key === "Enter" && !onButton) run(actions.onFocusSelected);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [enabled, onNewChat, onNewDocument, onFocusSelected, onGroup, onUngroup, onToggleHelp]);
+  }, [enabled, actions]);
 }
 
 /** Whether the keyboard is on the canvas: nothing focused, or the pane or a card, and not a text field. */

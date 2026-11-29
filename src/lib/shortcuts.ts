@@ -174,6 +174,30 @@ export const SHORTCUTS = [
         hint: "Add a document where the pointer is.",
       },
       {
+        id: "delete-selection",
+        combo: ["⌫"],
+        label: "Delete",
+        hint: "Delete the selected nodes and connections. Restore from the toast.",
+      },
+      {
+        id: "undo",
+        combo: ["⌘", "Z"],
+        label: "Undo",
+        hint: "Undo the last change on the canvas.",
+      },
+      {
+        id: "redo",
+        combo: ["⇧", "⌘", "Z"],
+        label: "Redo",
+        hint: "Do it again.",
+      },
+      {
+        id: "tidy",
+        combo: ["L"],
+        label: "Tidy up",
+        hint: "Lay the canvas out left to right, along its connections.",
+      },
+      {
         id: "group",
         combo: ["⌘", "G"],
         label: "Group",
