@@ -56,6 +56,8 @@ const calls: [string, (user: Caller, f: Fixture) => Promise<unknown>][] = [
   ["chat.send", (u, f) => u.mutation(api.chat.send, { nodeId: f.chatId, content: "Mine now" })],
   ["chat.retry", (u, f) => u.mutation(api.chat.retry, { nodeId: f.chatId })],
   ["chat.stop", (u, f) => u.mutation(api.chat.stop, { nodeId: f.chatId })],
+  ["exports.node", (u, f) => u.query(api.exports.node, { nodeId: f.docId })],
+  ["exports.project", (u, f) => u.query(api.exports.project, { projectId: f.projectId })],
   ["tabs.open", (u, f) => u.mutation(api.tabs.open, { projectId: f.projectId })],
   ["projectViews.get", (u, f) => u.query(api.projectViews.get, { projectId: f.projectId })],
   ["projectViews.save", (u, f) => u.mutation(api.projectViews.save, { projectId: f.projectId, focus: null })],

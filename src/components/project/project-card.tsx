@@ -10,6 +10,7 @@ import { CanvasIcon } from "@/components/icons/canvas-icon";
 import { api } from "@convex/api";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { useMutation } from "convex/react";
+import { useExport } from "@/lib/export-markdown";
 import { handleError } from "@/lib/handle-error";
 import type { Id } from "@convex/dataModel";
 import { renameProjectOptimistic } from "@/lib/optimistic";
@@ -32,6 +33,7 @@ export function ProjectCard({
 }) {
   const router = useRouter();
   const removeProject = useMutation(api.projects.remove);
+  const exports = useExport();
   const renameProject = useMutation(api.projects.rename).withOptimisticUpdate(renameProjectOptimistic);
   const [showDelete, setShowDelete] = useState(false);
   const [isRenaming, setIsRenaming] = useState(false);
@@ -133,6 +135,9 @@ export function ProjectCard({
               <ContextMenu.Separator className="my-1 h-px bg-foreground/8" />
               <ContextMenu.Item className={itemClass} onClick={startRename}>
                 Rename
+              </ContextMenu.Item>
+              <ContextMenu.Item className={itemClass} onClick={() => void exports.downloadProject(projectId, name)}>
+                Download as markdown
               </ContextMenu.Item>
               <ContextMenu.Item
                 className="corner-squircle flex w-full cursor-pointer items-center gap-2 rounded-[14px] px-2 py-1.5 text-caption-lg text-red-500/80 transition-colors data-[highlighted]:bg-red-500/8 data-[highlighted]:text-red-500 outline-none"

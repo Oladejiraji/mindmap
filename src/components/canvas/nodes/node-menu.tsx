@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Menu } from "@base-ui/react/menu";
-import { Ellipsis, Maximize2, Trash2 } from "lucide-react";
+import { Copy, Download, Ellipsis, Maximize2, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const item =
@@ -11,10 +11,16 @@ const item =
 /** A card's … menu. */
 export function NodeMenu({
   onFocus,
+  onCopy,
+  onDownload,
   onDelete,
 }: {
   /** Shows the node full screen. */
   onFocus?: () => void;
+  /** Copies it as markdown. */
+  onCopy?: () => void;
+  /** Downloads it as a markdown file. */
+  onDownload?: () => void;
   onDelete?: () => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -39,6 +45,18 @@ export function NodeMenu({
               <Menu.Item className={item} onClick={onFocus}>
                 <Maximize2 className="size-3" />
                 Focus
+              </Menu.Item>
+            )}
+            {onCopy && (
+              <Menu.Item className={item} onClick={onCopy}>
+                <Copy className="size-3" />
+                Copy as markdown
+              </Menu.Item>
+            )}
+            {onDownload && (
+              <Menu.Item className={item} onClick={onDownload}>
+                <Download className="size-3" />
+                Download
               </Menu.Item>
             )}
             {onDelete && (

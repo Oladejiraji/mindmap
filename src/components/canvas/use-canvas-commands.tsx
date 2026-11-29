@@ -2,11 +2,12 @@
 
 import { useRouter } from "next/navigation";
 import { useMutation } from "convex/react";
-import { Group, Keyboard, Maximize, Maximize2, Redo2, Sparkles, Trash2, Undo2, Ungroup } from "lucide-react";
+import { Copy, Download, Group, Keyboard, Maximize, Maximize2, Redo2, Sparkles, Trash2, Undo2, Ungroup } from "lucide-react";
 import type { Doc, Id } from "@convex/dataModel";
 import { api } from "@convex/api";
 import { useCommands } from "@/lib/commands/registry";
 import type { Command } from "@/lib/commands/types";
+import { useExport } from "@/lib/export-markdown";
 import { handleError } from "@/lib/handle-error";
 import { routes } from "@/lib/routes";
 import { useAuthedConvexQuery } from "@/lib/use-authed-query";
@@ -52,6 +53,7 @@ export function useCanvasCommands({
   const router = useRouter();
   const { data: project } = useAuthedConvexQuery(api.projects.get, { projectId });
   const removeProject = useMutation(api.projects.remove);
+  const exports = useExport();
 
   useCommands("node", () => {
     if (!canvasShown) return [];
@@ -85,6 +87,20 @@ export function useCanvasCommands({
         icon: <Maximize2 />,
         shortcut: "focus-node",
         run: () => actions.focus(node._id),
+      },
+      {
+        id: "node:copy",
+        title: "Copy node as markdown",
+        keywords: ["export", "clipboard"],
+        icon: <Copy />,
+        run: () => void exports.copyNode(node._id),
+      },
+      {
+        id: "node:download",
+        title: "Download node",
+        keywords: ["export", "markdown", "file"],
+        icon: <Download />,
+        run: () => void exports.downloadNode(node._id, node.title),
       },
       {
         id: "node:delete",
@@ -122,6 +138,13 @@ export function useCanvasCommands({
       { id: "canvas:undo", title: "Undo", keywords: ["back", "revert"], icon: <Undo2 />, shortcut: "undo", run: undo },
       { id: "canvas:redo", title: "Redo", keywords: ["again"], icon: <Redo2 />, shortcut: "redo", run: redo },
       { id: "canvas:fit", title: "Zoom to fit", keywords: ["view", "all", "center"], icon: <Maximize />, run: zoomToFit },
+      {
+        id: "canvas:download",
+        title: "Download project",
+        keywords: ["export", "markdown", "file"],
+        icon: <Download />,
+        run: () => void exports.downloadProject(projectId, name),
+      },
       {
         id: "canvas:shortcuts",
         title: "Show canvas shortcuts",

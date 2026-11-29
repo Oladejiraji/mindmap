@@ -290,7 +290,7 @@ the difference.
    - Undo and the Restore toast.
 3. **Context.** The upstream walk, `toContext` for chat and document, and replies streaming through it, with caching.
 4. **Suggestions.** The ops tool, ghosts, and accept or skip per op.
-5. **Image and PDF.** Upload to storage, nodes, and file parts in context. Then the stacked look, with drop-many-files creating one.
+5. **Image and PDF: deferred.** They didn't exist before the migration, so they come later as a feature: upload to storage, nodes, and files in context (the Anthropic provider takes image and PDF URLs, so the reply job needn't load them). The stacked group look waits with them, since dropping several files is what makes one.
 6. **Around it.** Palette commands, search, export, tidy, seed and demo, and the SPEC rewrite.
 
 Each step leaves the app working on its own terms. Steps 1 to 3 replace
@@ -298,7 +298,9 @@ today's tree outright rather than running both.
 
 ## After the migration
 
-Noted during step 2, to revisit once every step is in:
+Noted during the migration, to revisit once every step is in:
+
+- **Image and PDF nodes, and the stacked group look** (step 5, deferred).
 
 - **Selecting and grouping feels off.** Shift-click to select several, then ⌘G, works but isn't the UX we want. Rethink how you pick nodes and make a group.
 - **The chat card should keep the old node's design.** The card is a different shape from the old tree node, but carry over what we can: its colours, layout and feel.

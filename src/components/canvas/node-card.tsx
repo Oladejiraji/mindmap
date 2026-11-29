@@ -8,6 +8,7 @@ import { Kbd } from "@/components/ui/kbd";
 import { Tip } from "@/components/ui/tooltip";
 import { nodeMeta } from "@/components/nodes/meta";
 import { NODE_VIEWS } from "@/components/nodes/views";
+import { useExport } from "@/lib/export-markdown";
 import { cn } from "@/lib/utils";
 import { useCanvasActions } from "./canvas-actions";
 import { NodeMenu } from "./nodes/node-menu";
@@ -27,6 +28,7 @@ const handle =
  */
 export const NodeCard = memo(function NodeCard({ data: { node }, selected }: NodeProps<CardNode>) {
   const actions = useCanvasActions();
+  const exports = useExport();
   const meta = nodeMeta(node);
   const View = node.data.type === "group" ? null : NODE_VIEWS[node.data.type];
 
@@ -60,7 +62,12 @@ export const NodeCard = memo(function NodeCard({ data: { node }, selected }: Nod
               <Maximize2 className="size-3.5" />
             </button>
           </Tip>
-          <NodeMenu onFocus={() => actions.focus(node._id)} onDelete={() => actions.remove([node._id])} />
+          <NodeMenu
+            onFocus={() => actions.focus(node._id)}
+            onCopy={() => void exports.copyNode(node._id)}
+            onDownload={() => void exports.downloadNode(node._id, node.title)}
+            onDelete={() => actions.remove([node._id])}
+          />
         </span>
       </div>
 
