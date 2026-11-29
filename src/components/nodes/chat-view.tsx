@@ -80,7 +80,7 @@ export function ChatView({ node, mode }: NodeViewProps) {
   return (
     <div className="flex h-full flex-col gap-2">
       <div className="min-h-0 flex-1 overflow-hidden rounded-lg bg-background-2 text-fg-primary shadow-default">
-        <ChatScroller conversationKey={node._id} turnKey={turnKey} footer={null}>
+        <ChatScroller conversationKey={node._id} turnKey={turnKey} footer={null} fade="compact">
           {conversation}
         </ChatScroller>
       </div>
