@@ -465,3 +465,80 @@ Three columns: Free, Pro, Teams. Teams highlights shared projects and free viewe
     ],
   },
 ];
+
+/**
+ * One project for recording the chat: a node with a few turns of history
+ * (some short, some long), so there's something to scroll back through.
+ */
+export const RECORDING_PROJECT: SeedNode = {
+  title: "Two weeks in Japan",
+  content: `## Trip
+
+- **When:** April 3 – 17, cherry blossom season
+- **Who:** two of us, first time in Japan
+- **Budget:** about $6,000 for both, flights booked
+
+## Route
+
+Tokyo (5 nights) → Hakone (1) → Kyoto (4) → Osaka (2) → Tokyo (1)`,
+  chat: [
+    [
+      "We're going to Japan for two weeks in April. First time. Where should we go?",
+      "April is a great time, the cherry blossoms peak in Tokyo and Kyoto in early April.\n\nFor a first trip, the classic loop works well: **Tokyo → Hakone → Kyoto → Osaka**, then back to Tokyo for the flight home. It covers the big city, a night at a hot spring, temples and food without spending your days on trains.",
+    ],
+    [
+      "Is the JR Pass still worth it?",
+      "Not for this route. The price went up a lot in 2023, and a single Tokyo to Kyoto shinkansen ticket plus a few local trips comes in well under it.\n\nBuy tickets as you go, and get a **Suica** card on your phone for the subway and buses.",
+    ],
+    [
+      "How many nights in Tokyo?",
+      "Five at the start, and one more before you fly home. Tokyo is really several cities in one, so I'd split it by area:\n\n1. **Shinjuku and Shibuya:** the neon, the crossing, Omoide Yokocho for dinner\n2. **Asakusa and Ueno:** Senso-ji early in the morning, then Ueno Park for the blossoms\n3. **Harajuku and Omotesando:** Meiji Shrine, then the side streets\n4. **A day trip:** Nikko or Kamakura\n5. **A slow day:** Shimokitazawa, coffee, vintage shops\n\nStay near a JR Yamanote line station so everything is one train away.",
+    ],
+    [
+      "Nice. Where should we stay in Kyoto?",
+      "Around **Gion or Higashiyama** if you want to walk out the door into old streets, or near **Kyoto Station** if you'd rather be close to the trains. For four nights I'd pick Higashiyama: most temples are walkable, and you can see them early before the crowds.",
+    ],
+  ],
+};
+
+/**
+ * For recording the AI's suggestions: a pricing doc with numbers to
+ * change (word-level highlights) and open questions to branch out.
+ */
+export const PRICING_PROJECT: SeedNode = {
+  title: "Self-serve pricing",
+  content: `## Goal
+
+Launch self-serve pricing by **March 1**, so small teams can start without talking to sales.
+
+## Plans
+
+| Plan | Price | For |
+| --- | --- | --- |
+| Free | $0 | One person trying it out |
+| Pro | $12 per user / month | Individuals who use it daily |
+| Team | $24 per user / month | Teams up to 50 people |
+
+Annual billing is **10% off**.
+
+## Decisions so far
+
+- Pricing is per user, not per workspace
+- Free has no time limit, but caps AI replies at 50 a month
+
+## Open questions
+
+- Should Team have a minimum number of seats?
+- What happens when a Free user hits the AI limit?
+- Do we offer discounts for startups and nonprofits?`,
+  chat: [
+    [
+      "We're launching self-serve pricing. Can you sanity-check the plans?",
+      "The shape is right: a free tier to try it, Pro for individuals, Team for groups. Two things stand out:\n\n1. **The jump from Pro to Team is steep.** $12 to $24 is a 2x step for what's mostly sharing and admin. Most tools in this space keep it under 1.5x.\n2. **10% off annual is low.** 15 to 20% is the norm, and it's what gets people to commit for a year.",
+    ],
+    [
+      "What do comparable tools charge for team plans?",
+      "Most collaborative docs and note tools land between **$15 and $20 per user per month** for their team tier, billed annually. Above $20 is usually where SSO, audit logs and admin controls come in, which you'd keep for an enterprise plan later.",
+    ],
+  ],
+};

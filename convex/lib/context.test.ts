@@ -125,6 +125,33 @@ describe("buildPromptContext", () => {
     expect(context?.messages.map((m) => m.content)).toEqual(["Q1", "Q2", "Cut sh", "Q3", "Q4"]);
   });
 
+  test("with an edit waiting, includes the document as a draft with it applied", async () => {
+    const { t, leaf } = await setupTree();
+    await t.run(async (ctx) => {
+      const chatId = await ctx.db.insert("chats", { nodeId: leaf });
+      const messageId = await ctx.db.insert("messages", { chatId, role: "assistant", content: "r", index: 0 });
+      await ctx.db.insert("proposals", {
+        nodeId: leaf,
+        messageId,
+        baseVersion: 0,
+        reason: "Adds a budget",
+        edits: [{ type: "insert", after: 1, markdown: "Budget: $500." }],
+        status: "pending",
+      });
+    });
+    expect((await build(t, leaf))?.draft).toEqual({ markdown: "$0.002 per call.\n\nBudget: $500.", reason: "Adds a budget", branches: [] });
+
+    // Out of date (the document moved on): no draft.
+    await t.run((ctx) => ctx.db.patch(leaf, { contentVersion: 2 }));
+    expect((await build(t, leaf))?.draft).toBeUndefined();
+  });
+
+  test("lists the current node's children by title", async () => {
+    const { t, usage, leaf } = await setupTree();
+    expect((await build(t, usage))?.children).toEqual(["Per API call"]);
+    expect((await build(t, leaf))?.children).toEqual([]);
+  });
+
   test("a node without a chat has no messages", async () => {
     const { t, leaf } = await setupTree();
     expect((await build(t, leaf))?.messages).toEqual([]);
@@ -146,6 +173,7 @@ describe("toModelInput", () => {
       { nodeId, title: "Usage-based", markdown: "" },
     ],
     current: { nodeId, title: "Per API call", markdown: "$0.002 per call." },
+    children: [],
     contentVersion: 0,
     messages: [{ role: "user", content: "Too cheap?" }],
     ...overrides,
@@ -166,15 +194,16 @@ describe("toModelInput", () => {
     expect(system).toContain('<node relation="parent" title="Pricing">');
   });
 
-  test("puts the instructions first, then ancestors, then the current node", () => {
-    const { system } = toModelInput(context());
+  test("puts the instructions then the ancestors in the system prompt, and the current node apart", () => {
+    const { system, current } = toModelInput(context());
     const instructions = system.indexOf("You are a research assistant");
     // The instructions mention <ancestors> too; the section tag sits on its own line.
     const ancestors = system.indexOf("\n<ancestors>\n");
-    const current = system.indexOf('<current_node title="Per API call">\n<block n="1">\n$0.002 per call.\n</block>\n</current_node>');
     expect(instructions).toBe(0);
     expect(ancestors).toBeGreaterThan(instructions);
-    expect(current).toBeGreaterThan(ancestors);
+    // The current node changes between replies, so it stays out of the cached system prompt.
+    expect(system).not.toContain("<current_node title=");
+    expect(current.startsWith('<current_node title="Per API call">\n<block n="1">\n$0.002 per call.\n</block>\n</current_node>')).toBe(true);
   });
 
   test("empty content is marked (empty)", () => {
@@ -183,16 +212,16 @@ describe("toModelInput", () => {
   });
 
   test("leaves out the ancestors section for a root node", () => {
-    const { system } = toModelInput(context({ ancestors: [] }));
+    const { system, current } = toModelInput(context({ ancestors: [] }));
     expect(system).not.toContain("\n<ancestors>\n");
-    expect(system).toContain("\n<current_node");
+    expect(current).toContain("<current_node");
   });
 
   test("escapes titles so they can't break the tags", () => {
-    const { system } = toModelInput(
+    const { current } = toModelInput(
       context({ current: { nodeId, title: 'Per "API" <call> & more', markdown: "x" } }),
     );
-    expect(system).toContain('<current_node title="Per &quot;API&quot; &lt;call&gt; &amp; more">');
+    expect(current).toContain('<current_node title="Per &quot;API&quot; &lt;call&gt; &amp; more">');
   });
 
   test("messages carry only the chat turns", () => {
@@ -201,21 +230,21 @@ describe("toModelInput", () => {
   });
 
   test("numbers the current node's blocks, but not the ancestors'", () => {
-    const { system } = toModelInput(
+    const { system, current } = toModelInput(
       context({ current: { nodeId, title: "Per API call", markdown: "# Price\n\n- a\n- b" } }),
     );
-    expect(system).toContain('<block n="1">\n# Price\n</block>\n<block n="2">\n- a\n- b\n</block>');
+    expect(current).toContain('<block n="1">\n# Price\n</block>\n<block n="2">\n- a\n- b\n</block>');
     expect(system).toContain('<node relation="root" title="Pricing">\nSmall teams.\n</node>');
   });
 
   test("an empty current node has no blocks", () => {
-    const { system } = toModelInput(context({ current: { nodeId, title: "New", markdown: "" } }));
-    expect(system).toContain('<current_node title="New">\n(empty)\n</current_node>');
+    const { current } = toModelInput(context({ current: { nodeId, title: "New", markdown: "" } }));
+    expect(current).toContain('<current_node title="New">\n(empty)\n</current_node>');
   });
 
   test("asks for a first version of the document only when it's empty", () => {
-    const empty = toModelInput(context({ current: { nodeId, title: "New", markdown: "" } })).system;
-    const written = toModelInput(context()).system;
+    const empty = toModelInput(context({ current: { nodeId, title: "New", markdown: "" } })).current;
+    const written = toModelInput(context()).current;
     expect(empty).toContain("The document in <current_node> is empty");
     expect(empty.indexOf("is empty")).toBeGreaterThan(empty.indexOf("</current_node>"));
     expect(written).not.toContain("The document in <current_node> is empty");
@@ -251,7 +280,36 @@ describe("toModelInput", () => {
         ],
       }),
     );
-    expect(messages[1].content).toBe('Yes.\n\n<document_edit outcome="rejected">Record the switch</document_edit>');
+    expect(messages[1].content).toBe('Yes.\n\n<suggestion outcome="rejected">Record the switch</suggestion>');
     expect(messages[3].content).toContain('outcome="out of date: the document changed before the user answered"');
+  });
+
+  test("with an edit waiting, shows and numbers the draft, and says so", () => {
+    const { current } = toModelInput(
+      context({ draft: { markdown: "$0.002 per call.\n\nBudget: $500.", reason: "Adds a budget", branches: [] } }),
+    );
+    expect(current).toContain('<block n="2">\nBudget: $500.\n</block>');
+    expect(current).toContain('<waiting_suggestion reason="Adds a budget">');
+  });
+
+  test("without an edit waiting, has no waiting edit section", () => {
+    expect(toModelInput(context()).current).not.toContain("<waiting_suggestion");
+  });
+
+  test("says when an edit was accepted in part", () => {
+    const { messages } = toModelInput(
+      context({
+        messages: [
+          { role: "user", content: "Tidy it up" },
+          { role: "assistant", content: "Done.", proposal: { reason: "Tidies", state: "accepted", kept: { count: 2, of: 3 } } },
+        ],
+      }),
+    );
+    expect(messages[1].content).toContain('outcome="accepted in part: 2 of its 3 changes, the user left out the rest"');
+  });
+
+  test("lists the children, so branches aren't suggested twice", () => {
+    expect(toModelInput(context({ children: ["Budget"] })).current).toContain('<children>\n<child title="Budget" />\n</children>');
+    expect(toModelInput(context()).current).not.toContain("<children>\n");
   });
 });

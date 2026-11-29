@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { MotionConfig, Reorder, motion } from "motion/react";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { useMutation } from "convex/react";
 import { Plus } from "lucide-react";
@@ -12,6 +12,7 @@ import { api } from "@convex/api";
 import { handleError } from "@/lib/handle-error";
 import { useAuthedConvexQuery } from "@/lib/use-authed-query";
 import { routes } from "@/lib/routes";
+import { prefetchPage } from "@/lib/prefetch";
 import { cn } from "@/lib/utils";
 import { RenderIf } from "@/components/shared/render-if";
 import { renameThreadOptimistic, reorderTabsOptimistic, togglePinOptimistic } from "@/lib/optimistic";
@@ -19,7 +20,8 @@ import { Tab, pinnedTabBox, tabBox, type TabData } from "./tab";
 import { TabSurface, useTabSurface } from "./tab-surface";
 import { TabSearch } from "./tab-search";
 import { EarlyTabClicksScript, useEarlyTabClicks } from "./early-tab-clicks";
-import { useTabShortcuts } from "./use-tab-shortcuts";
+import { useTabShortcuts, type TabShortcutActions } from "./use-tab-shortcuts";
+import { useTabCommands } from "./use-tab-commands";
 import { useUnreadTabs } from "./use-unread-tabs";
 import { tabHref } from "./tab-href";
 import { useCloseTab } from "./use-close-tab";
@@ -100,6 +102,9 @@ export function TabStrip({ initialTabs }: { initialTabs?: OpenTabs }) {
   const newProjectHref = activeThread
     ? `${routes.newProject}?from=${activeThread._id}`
     : routes.newProject;
+  // New project is ready before +, ⌥T or a double-click opens it, so its
+  // skeleton doesn't show on the way. Syncing with the router's cache.
+  useEffect(() => prefetchPage(router, newProjectHref), [router, newProjectHref]);
   // Back to the tab it was opened from, else the last tab, else Home.
   const closeNewProject = () => {
     const from = new URLSearchParams(window.location.search).get("from");
@@ -112,7 +117,7 @@ export function TabStrip({ initialTabs }: { initialTabs?: OpenTabs }) {
     const tab = i < 0 ? tabs.at(-1) : tabs[i];
     if (tab) router.push(tab.href);
   };
-  useTabShortcuts({
+  const tabActions: TabShortcutActions = {
     goTo,
     step: (direction) => {
       if (!tabs.length) return;
@@ -127,6 +132,11 @@ export function TabStrip({ initialTabs }: { initialTabs?: OpenTabs }) {
     },
     reopenClosed: () => void reopenLast(),
     openSearch: () => setSearchOpen(true),
+  };
+  useTabShortcuts(tabActions);
+  useTabCommands(tabActions, {
+    canClose: onNewProject || (!!activeThread && !tabs[activeIndex]?.pinned),
+    renameCurrent: activeThread ? () => setEditingId(activeThread._id) : undefined,
   });
 
   // Keyboard focus inside the strip: only one tab is in the Tab order (the

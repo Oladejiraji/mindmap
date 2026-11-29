@@ -16,7 +16,7 @@ const DOC = "# Pricing\n\nSeat-based.\n\nOpen questions.";
 async function setup() {
   const t = convexTest(schema, modules);
   rateLimiter.register(t);
-  const { nodeId, chatId } = await t.run(async (ctx) => {
+  const { threadId, nodeId, chatId } = await t.run(async (ctx) => {
     const threadId = await ctx.db.insert("threads", { userId: "alice", name: "Pricing" });
     const nodeId = await ctx.db.insert("nodes", {
       userId: "alice",
@@ -27,7 +27,7 @@ async function setup() {
       contentVersion: 3,
     });
     const chatId = await ctx.db.insert("chats", { nodeId });
-    return { nodeId, chatId };
+    return { threadId, nodeId, chatId };
   });
 
   /** An empty reply being written, as chat.send leaves it for the reply job. */
@@ -39,13 +39,13 @@ async function setup() {
 
   const alice = t.withIdentity({ subject: "alice" });
 
-  /** An assistant reply that suggests the given edits, as the chat action records it. */
-  const suggest = async (edits: DocumentEdit[], baseVersion = 3) => {
+  /** An assistant reply that suggests the given edits (and branches), as the chat action records it. */
+  const suggest = async (edits: DocumentEdit[], baseVersion = 3, branches?: { title: string; content: string }[]) => {
     const messageId = await startReply();
     await t.mutation(internal.messages.finishStreamingMessage, {
       messageId,
       content: "Reply",
-      proposal: { baseVersion, reason: "Record the switch", edits },
+      proposal: { baseVersion, reason: "Record the switch", edits, ...(branches && { branches }) },
     });
     const proposal = await t.run((ctx) =>
       ctx.db.query("proposals").withIndex("by_messageId", (q) => q.eq("messageId", messageId)).unique(),
@@ -56,7 +56,7 @@ async function setup() {
   const node = () => t.run((ctx) => ctx.db.get(nodeId));
   const status = (id: Id<"proposals">) => t.run(async (ctx) => (await ctx.db.get(id))?.status);
 
-  return { t, nodeId, startReply, alice, bob: t.withIdentity({ subject: "bob" }), suggest, node, status };
+  return { t, threadId, nodeId, startReply, alice, bob: t.withIdentity({ subject: "bob" }), suggest, node, status };
 }
 
 const SWITCH: DocumentEdit[] = [{ type: "replace", block: 2, markdown: "Usage-based." }];
@@ -116,6 +116,25 @@ describe("accept", () => {
       contentVersion: 4,
     });
     expect(await status(id)).toBe("accepted");
+  });
+
+  test("accepts in part: skipped changes are left out, and the card says how many were kept", async () => {
+    const { alice, nodeId, suggest, node } = await setup();
+    const id = await suggest([
+      { type: "replace", block: 2, markdown: "Usage-based." },
+      { type: "delete", block: 3 },
+    ]);
+    await alice.mutation(api.proposals.accept, { proposalId: id, skip: [1] });
+    expect((await node())?.content).toBe("# Pricing\n\nUsage-based.\n\nOpen questions.");
+    const [view] = await alice.query(api.proposals.listByNode, { nodeId });
+    expect(view.kept).toEqual({ count: 1, of: 2 });
+  });
+
+  test("won't accept with every change skipped", async () => {
+    const { alice, suggest, status } = await setup();
+    const id = await suggest(SWITCH);
+    await expect(alice.mutation(api.proposals.accept, { proposalId: id, skip: [0] })).rejects.toThrow();
+    expect(await status(id)).toBe("pending");
   });
 
   test("is refused once the document changed, which shows it as out of date", async () => {
@@ -196,5 +215,84 @@ describe("node content", () => {
     await suggest(SWITCH);
     await alice.mutation(api.nodes.deleteLeafNode, { nodeId });
     expect(await t.run((ctx) => ctx.db.query("proposals").collect())).toEqual([]);
+  });
+});
+
+describe("branches", () => {
+  const BRANCHES = [
+    { title: "Budget", content: "What it costs." },
+    { title: "Packing", content: "What to bring." },
+  ];
+  const children = (t: Awaited<ReturnType<typeof setup>>["t"], parentId: Id<"nodes">) =>
+    t.run((ctx) => ctx.db.query("nodes").withIndex("by_parentId", (q) => q.eq("parentId", parentId)).take(10));
+
+  test("accepting adds the kept branches as children, with their documents and positions", async () => {
+    const { t, alice, nodeId, suggest, node } = await setup();
+    const id = await suggest(SWITCH, 3, BRANCHES);
+    await alice.mutation(api.proposals.accept, {
+      proposalId: id,
+      skipBranches: [1],
+      positions: [{ branch: 0, position: { x: 10, y: 20 } }],
+    });
+    const added = await children(t, nodeId);
+    expect(added).toHaveLength(1);
+    expect(added[0]).toMatchObject({ title: "Budget", content: "What it costs.", position: { x: 10, y: 20 }, userId: "alice" });
+    expect((await node())?.content).toContain("Usage-based.");
+    const [view] = await alice.query(api.proposals.listByNode, { nodeId });
+    expect(view.kept).toEqual({ count: 2, of: 3 });
+  });
+
+  test("branches alone: no document change, and never out of date", async () => {
+    const { t, alice, nodeId, suggest, node } = await setup();
+    const id = await suggest([], 3, BRANCHES);
+    await alice.mutation(api.nodes.updateContent, { nodeId, content: "# Pricing\n\nRewritten by hand." });
+    const [view] = await alice.query(api.proposals.listByNode, { nodeId });
+    expect(view).toMatchObject({ state: "pending", changes: [], branches: BRANCHES });
+    await alice.mutation(api.proposals.accept, { proposalId: id });
+    expect(await children(t, nodeId)).toHaveLength(2);
+    expect((await node())?.content).toBe("# Pricing\n\nRewritten by hand.");
+  });
+
+  test("won't accept with every edit and branch left out", async () => {
+    const { alice, suggest, status } = await setup();
+    const id = await suggest(SWITCH, 3, BRANCHES);
+    await expect(
+      alice.mutation(api.proposals.accept, { proposalId: id, skip: [0], skipBranches: [0, 1] }),
+    ).rejects.toThrow();
+    expect(await status(id)).toBe("pending");
+  });
+});
+
+describe("pendingByThread", () => {
+  test("lists the edit waiting on each node, and only the caller's", async () => {
+    const { t, alice, bob, threadId, nodeId, suggest } = await setup();
+    expect(await alice.query(api.proposals.pendingByThread, { threadId })).toEqual([]);
+
+    const proposalId = await suggest([{ type: "delete", block: 3 }]);
+    expect(await alice.query(api.proposals.pendingByThread, { threadId })).toEqual([
+      {
+        nodeId,
+        proposalId,
+        reason: "Record the switch",
+        preview: [
+          { kind: "same", markdown: "# Pricing" },
+          { kind: "same", markdown: "Seat-based." },
+          { kind: "removed", markdown: "Open questions.", edit: 0 },
+        ],
+        branches: [],
+      },
+    ]);
+
+    await expect(bob.query(api.proposals.pendingByThread, { threadId })).rejects.toMatchObject(NOT_FOUND);
+    await expect(t.query(api.proposals.pendingByThread, { threadId })).rejects.toMatchObject(UNAUTHORIZED);
+  });
+
+  test("leaves out answered and out-of-date edits", async () => {
+    const { alice, threadId, suggest } = await setup();
+    const answered = await suggest([{ type: "delete", block: 3 }]);
+    await alice.mutation(api.proposals.reject, { proposalId: answered });
+    // Made against an older version of the document.
+    await suggest([{ type: "delete", block: 3 }], 2);
+    expect(await alice.query(api.proposals.pendingByThread, { threadId })).toEqual([]);
   });
 });

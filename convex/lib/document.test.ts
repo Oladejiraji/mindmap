@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyEdits, describeEdits, DocumentEditError, joinBlocks, splitBlocks } from "./document";
+import { applyEdits, describeEdits, diffBlocks, DocumentEditError, joinBlocks, keepEdits, previewEdits, splitBlocks } from "./document";
 
 const DOC = [
   "# Pricing",
@@ -97,5 +97,85 @@ describe("describeEdits", () => {
       { type: "delete", before: "B", after: null },
       { type: "insert", before: null, after: "End" },
     ]);
+  });
+});
+
+describe("previewEdits", () => {
+  const doc = "# Pricing\n\nSeat-based.\n\nOpen questions.";
+
+  it("marks every block of the result with what happened to it", () => {
+    expect(
+      previewEdits(doc, [
+        { type: "replace", block: 2, markdown: "Usage-based." },
+        { type: "insert", after: 2, markdown: "- Per seat\n- Per call" },
+        { type: "delete", block: 3 },
+      ]),
+    ).toEqual([
+      { kind: "same", markdown: "# Pricing" },
+      { kind: "rewritten", markdown: "Usage-based.", before: "Seat-based.", edit: 0 },
+      { kind: "added", markdown: "- Per seat\n- Per call", edit: 1 },
+      { kind: "removed", markdown: "Open questions.", edit: 2 },
+    ]);
+  });
+
+  it("adds at the top, and agrees with applyEdits on what stays", () => {
+    const edits = [{ type: "insert" as const, after: 0, markdown: "Summary." }];
+    const preview = previewEdits(doc, edits);
+    expect(preview[0]).toEqual({ kind: "added", markdown: "Summary.", edit: 0 });
+    const kept = preview.filter((b) => b.kind !== "removed").map((b) => b.markdown);
+    expect(joinBlocks(kept)).toBe(applyEdits(doc, edits));
+  });
+
+  it("rejects edits that don't fit, like applyEdits", () => {
+    expect(() => previewEdits(doc, [{ type: "delete", block: 9 }])).toThrow(DocumentEditError);
+  });
+});
+
+describe("keepEdits", () => {
+  const edits = [
+    { type: "delete" as const, block: 1 },
+    { type: "insert" as const, after: 0, markdown: "A" },
+    { type: "delete" as const, block: 2 },
+  ];
+
+  it("leaves out the skipped changes", () => {
+    expect(keepEdits(edits, [1])).toEqual([edits[0], edits[2]]);
+    expect(keepEdits(edits, [])).toEqual(edits);
+  });
+
+  it("refuses a change that isn't there", () => {
+    expect(() => keepEdits(edits, [3])).toThrow(DocumentEditError);
+    expect(keepEdits(edits, [0, 1, 2])).toEqual([]);
+  });
+});
+
+describe("diffBlocks", () => {
+  const doc = (...blocks: string[]) => joinBlocks(blocks);
+
+  it("turns one document into the other", () => {
+    const cases: [string, string][] = [
+      [doc("A", "B", "C"), doc("A", "B2", "C")],
+      [doc("A", "B", "C"), doc("A", "C")],
+      [doc("A", "B"), doc("Z", "A", "B", "Y")],
+      [doc("A", "B", "C"), doc("A", "X", "Y", "Z", "C")],
+      [doc("A", "B", "C", "D"), doc("D", "C")],
+      ["", doc("# New", "Text")],
+      [DOC, doc("# Pricing", "We compare **four** models.", "> a quote")],
+    ];
+    for (const [before, after] of cases) {
+      expect(applyEdits(before, diffBlocks(before, after))).toBe(joinBlocks(splitBlocks(after)));
+    }
+  });
+
+  it("pairs old and new blocks as rewrites, then inserts or deletes the rest", () => {
+    expect(diffBlocks(doc("A", "B", "C"), doc("A", "B2", "B3", "C"))).toEqual([
+      { type: "replace", block: 2, markdown: "B2" },
+      { type: "insert", after: 2, markdown: "B3" },
+    ]);
+    expect(diffBlocks(doc("A", "B", "C"), doc("A", "C"))).toEqual([{ type: "delete", block: 2 }]);
+  });
+
+  it("has no edits for the same document", () => {
+    expect(diffBlocks(DOC, DOC)).toEqual([]);
   });
 });

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
-import { Kbd } from "@/components/canvas/canvas-shortcuts";
+import { Kbd } from "@/components/ui/kbd";
 import { Switch } from "@/components/ui/switch";
 import { useAnimatedReplies, useCanvasHints, useHomeLayout, type HomeLayout } from "@/lib/preferences";
 import { cn } from "@/lib/utils";

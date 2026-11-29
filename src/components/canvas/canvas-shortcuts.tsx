@@ -10,6 +10,7 @@ import { useStoredBoolean } from "@/lib/use-stored-boolean";
 import { getShortcutGroup } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { Tip } from "@/components/ui/tooltip";
+import { Kbd } from "@/components/ui/kbd";
 
 /*
  * Canvas shortcut hints. A bottom-centre pill that teaches how to add
@@ -17,14 +18,6 @@ import { Tip } from "@/components/ui/tooltip";
  * button) opens the full list. Dismissing it is remembered; a small
  * keyboard button stays to bring it back.
  */
-
-export function Kbd({ children }: { children: React.ReactNode }) {
-  return (
-    <kbd className="inline-flex h-5 min-w-5 items-center justify-center rounded-sm bg-surface-container px-1 font-sans text-caption-lg font-medium text-fg-secondary inset-ring-[0.5px] inset-ring-border-strong">
-      {children}
-    </kbd>
-  );
-}
 
 const CANVAS_SHORTCUTS = getShortcutGroup("Canvas");
 
@@ -49,6 +42,7 @@ export function CanvasShortcuts({
   selectedNodeId,
   createBranch,
   onTidy,
+  onTogglePanel,
   enabled,
   expanded,
   onExpandedChange,
@@ -57,6 +51,7 @@ export function CanvasShortcuts({
   selectedNodeId: string | null;
   createBranch: (parentId: Id<"nodes">) => void;
   onTidy: () => void;
+  onTogglePanel: (nodeId: Id<"nodes">) => void;
   enabled: boolean;
   expanded: boolean;
   onExpandedChange: (open: boolean) => void;
@@ -64,7 +59,7 @@ export function CanvasShortcuts({
   const [visible, setVisible] = useStoredBoolean("mindmap:canvas-hints", true);
   const onToggleHelp = useCallback(() => onExpandedChange(!expanded), [onExpandedChange, expanded]);
 
-  useCanvasShortcuts({ nodes, selectedNodeId, createBranch, onTidy, onToggleHelp, enabled });
+  useCanvasShortcuts({ nodes, selectedNodeId, createBranch, onTidy, onTogglePanel, onToggleHelp, enabled });
 
   const hasSelection = !!selectedNodeId;
   const isRootSelected = hasSelection && nodes.find((n) => n._id === selectedNodeId)?.parentId === null;

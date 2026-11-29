@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { PartyPopper, Search, Star } from "lucide-react";
+import { PartyPopper, Star } from "lucide-react";
 import { HomeIcon, LogoIcon } from "@/components/icons/sidebar-toggle";
 import {
   Sidebar,
@@ -17,7 +17,8 @@ import {
 } from "@/components/ui/sidebar";
 import { ProfileMenu } from "@/components/layout/sidebar/profile-menu";
 import { SidebarToggleButton } from "@/components/layout/sidebar/sidebar-toggle-button";
-import { CreateMenu } from "@/components/layout/sidebar/create-menu";
+import { CommandPaletteButton } from "@/components/layout/sidebar/command-palette-button";
+import { useSidebarCommands } from "@/components/layout/sidebar/use-sidebar-commands";
 import { routes } from "@/lib/routes";
 
 /*
@@ -36,6 +37,7 @@ const row = "h-8 gap-2.5 rounded-2xl text-body-sm font-semimedium data-active:bg
 
 export function HomeSidebar() {
   const pathname = usePathname();
+  useSidebarCommands();
 
   return (
     <Sidebar collapsible="icon" className="border-none">
@@ -51,7 +53,7 @@ export function HomeSidebar() {
           <span className="truncate text-body-base font-medium text-fg-primary group-data-[collapsible=icon]:hidden">Mindmap</span>
         </Link>
         <SidebarToggleButton className="group-data-[collapsible=icon]:hidden group-data-[collapsible=icon]:group-hover/header:flex group-data-[collapsible=icon]:group-focus-within/header:flex" />
-        <CreateMenu label="Search" icon={<Search className="size-4" />} className="group-data-[collapsible=icon]:hidden" />
+        <CommandPaletteButton className="group-data-[collapsible=icon]:hidden" />
       </SidebarHeader>
 
       <SidebarContent className="gap-6 pt-5">

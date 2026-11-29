@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ViewToggle } from "@/components/canvas/view-toggle";
 import {
   ReactFlow,
@@ -8,6 +8,7 @@ import {
   MiniMap,
   useNodesState,
   useReactFlow,
+  useStoreApi,
   type Node as RFNode,
   type Edge as RFEdge,
   type NodeTypes,
@@ -21,10 +22,12 @@ import { useReducedMotion } from "motion/react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { BranchChat } from "@/components/chat/branch-chat";
+import { FullNodeChat } from "@/components/chat/full-node-chat";
 import { ZoomControls } from "./zoom-controls";
 import { CanvasShortcuts } from "./canvas-shortcuts";
 import { useSyncConvexToFlow } from "@/hooks/use-sync-convex-to-flow";
 import { cn } from "@/lib/utils";
+import { RenderIf } from "@/components/shared/render-if";
 import type { Id } from "@convex/dataModel";
 
 import { api } from "@convex/api";
@@ -41,15 +44,21 @@ import {
 } from "@/lib/layout";
 import { buildNodeMap, walkAncestors } from "@/lib/tree";
 import { handleError } from "@/lib/handle-error";
+import { branchMarkdown, downloadMarkdown, markdownFileName } from "@/lib/export-markdown";
 import { getStorageItem, setStorageItem } from "@/lib/storage";
 import { routes } from "@/lib/routes";
+import { isPreviewed, useEditPreview } from "@/lib/edit-preview";
 import {
   ParentNode,
   LeafNode,
   CANVAS_NODE_WIDTH,
+  type ExportAction,
   type MindMapNodeData,
 } from "./nodes";
 import { useAuthedConvexQuery } from "@/lib/use-authed-query";
+import { GhostNode, type GhostNodeData } from "./nodes/ghost-node";
+import { useCanvasCommands } from "./use-canvas-commands";
+import { branchSlots } from "@/lib/accept-suggestion";
 
 /** How long Tidy up takes to move the nodes (ms). */
 const TIDY_DURATION = 300;
@@ -57,7 +66,11 @@ const TIDY_DURATION = 300;
 const nodeTypes: NodeTypes = {
   parent: ParentNode,
   leaf: LeafNode,
+  ghost: GhostNode,
 };
+
+/** A suggested branch's id on the canvas. */
+const ghostId = (proposalId: string, branch: number) => `ghost:${proposalId}:${branch}`;
 
 export function ThreadCanvas({ threadId }: { threadId: Id<"threads"> }) {
   return (
@@ -72,6 +85,29 @@ function ThreadCanvasInner({ threadId }: { threadId: Id<"threads"> }) {
   const searchParams = useSearchParams();
   const pathname = usePathname();
   const { data: nodes, isLoading } = useAuthedConvexQuery(api.nodes.listByThread, { threadId });
+  // Nodes with a suggestion waiting, each shown as it would be after it
+  // (its edits in it, its branches as ghosts under it) unless its preview
+  // was turned off.
+  const { data: pending } = useAuthedConvexQuery(api.proposals.pendingByThread, { threadId });
+  const preview = useEditPreview();
+  const suggestions = useMemo(
+    () =>
+      new Map(
+        (pending ?? []).map((p) => {
+          const previewed = isPreviewed(preview, p.proposalId);
+          return [
+            p.nodeId as string,
+            {
+              proposalId: p.proposalId as string,
+              previewed,
+              preview: (previewed && p.preview) || undefined,
+              branches: previewed ? p.branches : [],
+            },
+          ];
+        }),
+      ),
+    [pending, preview],
+  );
   // Zoom and pan per project, in this browser (they depend on screen
   // size). Without one, the map fits the screen. React Flow only mounts
   // once nodes load, on the client, so reading storage here is safe.
@@ -82,7 +118,8 @@ function ThreadCanvasInner({ threadId }: { threadId: Id<"threads"> }) {
   const createEmptyBranch = useMutation(api.nodes.createEmptyBranch);
   const deleteLeafNode = useMutation(api.nodes.deleteLeafNode);
   const renameNode = useMutation(api.nodes.rename);
-  const { screenToFlowPosition, getNodes, fitView } = useReactFlow();
+  const { screenToFlowPosition, getNodes, fitView, getInternalNode, getViewport, setCenter } = useReactFlow();
+  const flowStore = useStoreApi();
   const reduceMotion = useReducedMotion();
   const router = useRouter();
 
@@ -93,6 +130,20 @@ function ThreadCanvasInner({ threadId }: { threadId: Id<"threads"> }) {
       );
     },
     [deleteLeafNode],
+  );
+
+  const handleExportNode = useCallback(
+    (nodeId: string, how: ExportAction) => {
+      const node = nodes?.find((n) => n._id === nodeId);
+      if (!node || !nodes) return;
+      const markdown = branchMarkdown(nodes, node._id, how === "branch");
+      if (how !== "copy") return downloadMarkdown(markdownFileName(node.title), markdown);
+      navigator.clipboard.writeText(markdown).then(
+        () => toast("Copied as markdown"),
+        (err) => handleError(err, "Couldn't copy"),
+      );
+    },
+    [nodes],
   );
 
   const handleRenameNode = useCallback(
@@ -110,6 +161,35 @@ function ThreadCanvasInner({ threadId }: { threadId: Id<"threads"> }) {
   );
 
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+
+  // Space: the selected node in the side panel, or closed if it's showing.
+  const panelNodeId = searchParams.get("panel");
+  const togglePanel = useCallback(
+    (nodeId: Id<"nodes">) => {
+      if (panelNodeId !== nodeId) return handleOpenNode(nodeId);
+      const next = new URLSearchParams(searchParams);
+      next.delete("panel");
+      next.delete("tab");
+      const qs = next.toString();
+      router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+    },
+    [panelNodeId, handleOpenNode, searchParams, pathname, router],
+  );
+
+  // With the side panel open, clicking another node shows that node in
+  // it, on the same tab. A click, not a selection: dragging a node also
+  // selects it, and moving one shouldn't swap the chat.
+  const onNodeClick = useCallback(
+    (_event: React.MouseEvent, node: RFNode) => {
+      // A suggested branch isn't a node yet: nothing to open.
+      if (node.type === "ghost" || !panelNodeId || node.id === panelNodeId) return;
+      const next = new URLSearchParams(searchParams);
+      next.set("panel", node.id);
+      router.replace(`${pathname}?${next.toString()}`, { scroll: false });
+    },
+    [panelNodeId, searchParams, pathname, router],
+  );
+
 
   /**
    * Adds a branch under `parentId`, placed from where the nodes are on
@@ -164,7 +244,7 @@ function ThreadCanvasInner({ threadId }: { threadId: Id<"threads"> }) {
       }
     }
 
-    return nodes.map((node): RFNode<MindMapNodeData> => {
+    const real = nodes.map((node): RFNode<MindMapNodeData> => {
       const pos = positions.get(node._id) ?? { x: 0, y: 0 };
       const isRoot = node.parentId === null;
       const isParent = (childCounts.get(node._id) ?? 0) > 0;
@@ -181,17 +261,50 @@ function ThreadCanvasInner({ threadId }: { threadId: Id<"threads"> }) {
           onOpen: handleOpenNode,
           onDelete: handleDeleteNode,
           onRename: handleRenameNode,
+          onExport: handleExportNode,
+          proposalId: suggestions.get(node._id)?.proposalId,
+          preview: suggestions.get(node._id)?.preview,
         },
         width: CANVAS_NODE_WIDTH,
       };
     });
-  }, [nodes, handleOpenNode, handleDeleteNode, handleRenameNode]);
+
+    // Suggested branches, where accepting them would put them.
+    const ghosts = [...suggestions].flatMap(([nodeId, suggestion]) => {
+      const slots = branchSlots(nodes, nodeId, suggestion.branches.length);
+      return suggestion.branches.map((branch, i) => {
+        const data: GhostNodeData = { proposalId: suggestion.proposalId, branch: i, ...branch };
+        // Other data than the real nodes': the canvas only passes it through.
+        return {
+          id: ghostId(suggestion.proposalId, i),
+          type: "ghost",
+          position: slots[i] ?? { x: 0, y: 0 },
+          data,
+          draggable: false,
+          selectable: false,
+          connectable: false,
+          width: CANVAS_NODE_WIDTH,
+        } as unknown as RFNode<MindMapNodeData>;
+      });
+    });
+    return [...real, ...ghosts];
+  }, [nodes, suggestions, handleOpenNode, handleDeleteNode, handleRenameNode, handleExportNode]);
 
   const rfEdges: RFEdge[] = useMemo(() => {
     if (!nodes) return [];
+    // Dashed, to the suggested branches.
+    const ghostEdges: RFEdge[] = [...suggestions].flatMap(([nodeId, suggestion]) =>
+      suggestion.branches.map((_, i) => ({
+        id: `${nodeId}-${ghostId(suggestion.proposalId, i)}`,
+        source: nodeId,
+        target: ghostId(suggestion.proposalId, i),
+        type: "smoothstep",
+        style: { strokeDasharray: "4 4", opacity: 0.5 },
+      })),
+    );
     return nodes
       .filter((n) => n.parentId !== null)
-      .map((node) => {
+      .map((node): RFEdge => {
         const edgeId = `${node.parentId}-${node._id}`;
         const isAncestor = ancestorEdgeIds.has(edgeId);
         return {
@@ -204,12 +317,48 @@ function ThreadCanvasInner({ threadId }: { threadId: Id<"threads"> }) {
             ? { stroke: "var(--ring)", strokeWidth: 2 }
             : undefined,
         };
-      });
-  }, [nodes, ancestorEdgeIds]);
+      })
+      .concat(ghostEdges);
+  }, [nodes, ancestorEdgeIds, suggestions]);
 
   const [flowNodes, setFlowNodes, onNodesChange] = useNodesState(rfNodes);
 
-  useSyncConvexToFlow(rfNodes, setFlowNodes, nodes);
+  useSyncConvexToFlow(
+    rfNodes,
+    setFlowNodes,
+    nodes,
+    [...suggestions.values()].map((s) => `${s.proposalId}${s.previewed ? "+" : ""}`).join(","),
+  );
+
+  // The panel's node is the selected one, and in view: however the panel
+  // was opened (a click, its menu, Space, a link, a restored tab), the
+  // canvas shows which node you're looking at. Syncing React Flow's store
+  // (outside React state) to the URL.
+  const hasFlowNodes = flowNodes.length > 0;
+  useEffect(() => {
+    if (!panelNodeId || !hasFlowNodes) return;
+    const store = flowStore.getState();
+    if (!store.nodeLookup.has(panelNodeId)) return;
+    store.addSelectedNodes([panelNodeId]);
+    // Off screen (even partly): centre it, at the same zoom.
+    const node = getInternalNode(panelNodeId);
+    const pane = store.domNode?.getBoundingClientRect();
+    if (!node || !pane) return;
+    const { x, y, zoom } = getViewport();
+    const { x: nx, y: ny } = node.internals.positionAbsolute;
+    const width = node.measured.width ?? CANVAS_NODE_WIDTH;
+    const height = node.measured.height ?? 0;
+    const left = nx * zoom + x;
+    const top = ny * zoom + y;
+    const visible = left >= 0 && top >= 0 && left + width * zoom <= pane.width && top + height * zoom <= pane.height;
+    if (!visible) void setCenter(nx + width / 2, ny + height / 2, { zoom, duration: 300 });
+  }, [panelNodeId, hasFlowNodes, flowStore, getInternalNode, getViewport, setCenter]);
+
+  /** Fits the whole map on screen. */
+  const zoomToFit = useCallback(
+    () => void fitView({ padding: 0.4, duration: reduceMotion ? 0 : 300 }),
+    [fitView, reduceMotion],
+  );
 
   /** Glides the nodes to `targets` (instantly with reduced motion), then fits the view. */
   const moveNodes = useCallback(
@@ -224,10 +373,9 @@ function ThreadCanvasInner({ threadId }: { threadId: Id<"threads"> }) {
             return { ...n, position: { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k } };
           }),
         );
-      const fit = () => void fitView({ padding: 0.4, duration: reduceMotion ? 0 : 300 });
       if (reduceMotion) {
         at(1);
-        requestAnimationFrame(fit);
+        requestAnimationFrame(zoomToFit);
         return;
       }
       const start = performance.now();
@@ -235,11 +383,11 @@ function ThreadCanvasInner({ threadId }: { threadId: Id<"threads"> }) {
         const t = Math.min(1, (now - start) / TIDY_DURATION);
         at(1 - (1 - t) ** 3);
         if (t < 1) requestAnimationFrame(step);
-        else fit();
+        else zoomToFit();
       };
       requestAnimationFrame(step);
     },
-    [getNodes, setFlowNodes, fitView, reduceMotion],
+    [getNodes, setFlowNodes, zoomToFit, reduceMotion],
   );
 
   /**
@@ -259,7 +407,8 @@ function ThreadCanvasInner({ threadId }: { threadId: Id<"threads"> }) {
     const dx = rootNow && rootLaidOut ? rootNow.x - rootLaidOut.x : 0;
     const dy = rootNow && rootLaidOut ? rootNow.y - rootLaidOut.y : 0;
     const after = new Map([...laidOut].map(([id, p]) => [id, { x: p.x + dx, y: p.y + dy }]));
-    const before = new Map([...onScreen].map(([id, n]) => [id, n.position]));
+    // Real nodes only: suggested branches aren't saved.
+    const before = new Map([...onScreen].filter(([, n]) => n.type !== "ghost").map(([id, n]) => [id, n.position]));
 
     const save = (positions: Map<string, LayoutPosition>) =>
       setPositions({
@@ -345,6 +494,22 @@ function ThreadCanvasInner({ threadId }: { threadId: Id<"threads"> }) {
 
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
+  useCanvasCommands({
+    threadId,
+    nodes,
+    targetId: panelNodeId ?? selectedNodeId,
+    panelId: panelNodeId,
+    // Not under the chat view or a node's full-screen chat.
+    canvasShown: searchParams.get("view") !== "chat" && !searchParams.get("chat"),
+    createBranch,
+    tidy: tidyUp,
+    zoomToFit,
+    togglePanel,
+    toggleShortcuts: () => setShortcutsOpen((open) => !open),
+    exportNode: handleExportNode,
+    deleteNode: handleDeleteNode,
+  });
+
   if (isLoading) {
     return (
       <div className="flex h-full items-center justify-center">
@@ -362,6 +527,15 @@ function ThreadCanvasInner({ threadId }: { threadId: Id<"threads"> }) {
   }
 
   const view = searchParams.get("view") === "chat" ? "chat" : "canvas";
+  // A node's chat full screen (?chat=), over either view. A stale id shows nothing.
+  const fullChatId = searchParams.get("chat");
+  const fullChatNode = fullChatId ? nodes.find((n) => n._id === fullChatId) : undefined;
+  const replaceQuery = (edit: (q: URLSearchParams) => void) => {
+    const next = new URLSearchParams(searchParams);
+    edit(next);
+    const qs = next.toString();
+    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+  };
   const chatNodeParam = searchParams.get("node");
   const chatNode =
     (chatNodeParam && nodes?.find((n) => n._id === chatNodeParam)) ||
@@ -376,7 +550,7 @@ function ThreadCanvasInner({ threadId }: { threadId: Id<"threads"> }) {
     // data-ready-thread: the project has drawn; the phone's tab switcher
     // waits for it before revealing the page.
     <div data-ready-thread={threadId} className="relative h-full w-full overflow-hidden">
-      {chatNode && (
+      {chatNode && !fullChatNode && (
         <ViewToggle
           active={view}
           canvasHref={pathname}
@@ -389,7 +563,7 @@ function ThreadCanvasInner({ threadId }: { threadId: Id<"threads"> }) {
 
       {/* Canvas layer stays mounted so zoom and position survive the switch. */}
       <div
-        inert={view === "chat"}
+        inert={view === "chat" || !!fullChatNode}
         className={cn(
           "@container absolute inset-0 transition-[opacity,transform,filter] duration-300 ease-out motion-reduce:transition-none",
           view === "chat" && "pointer-events-none scale-[0.98] opacity-0 blur-[2px]",
@@ -400,6 +574,7 @@ function ThreadCanvasInner({ threadId }: { threadId: Id<"threads"> }) {
           edges={rfEdges}
           onNodesChange={onNodesChange}
           onNodeDragStop={onNodeDragStop}
+          onNodeClick={onNodeClick}
           onConnectStart={onConnectStart}
           onConnectEnd={onConnectEnd}
           onSelectionChange={onSelectionChange}
@@ -409,6 +584,9 @@ function ThreadCanvasInner({ threadId }: { threadId: Id<"threads"> }) {
           defaultViewport={savedViewport ?? undefined}
           onMoveEnd={(_, viewport) => setStorageItem(viewportKey, viewport)}
           proOptions={{ hideAttribution: true }}
+          // Space opens the side panel (see useCanvasShortcuts), so it
+          // doesn't pan; dragging the canvas does.
+          panActivationKeyCode={null}
         >
           <ZoomControls onTidy={tidyUp} />
           <MiniMap
@@ -424,7 +602,8 @@ function ThreadCanvasInner({ threadId }: { threadId: Id<"threads"> }) {
             selectedNodeId={selectedNodeId}
             createBranch={createBranch}
             onTidy={tidyUp}
-            enabled={view !== "chat"}
+            onTogglePanel={togglePanel}
+            enabled={view !== "chat" && !fullChatNode}
             expanded={shortcutsOpen}
             onExpandedChange={setShortcutsOpen}
           />
@@ -433,7 +612,7 @@ function ThreadCanvasInner({ threadId }: { threadId: Id<"threads"> }) {
 
       {/* Chat layer: same tab, rises in over the canvas. */}
       <div
-        inert={view !== "chat"}
+        inert={view !== "chat" || !!fullChatNode}
         className={cn(
           "absolute inset-0 flex justify-center transition-[opacity,transform] duration-300 ease-out motion-reduce:transition-none",
           view === "chat" ? "translate-y-0 opacity-100" : "pointer-events-none translate-y-3 opacity-0",
@@ -449,6 +628,27 @@ function ThreadCanvasInner({ threadId }: { threadId: Id<"threads"> }) {
           </div>
         )}
       </div>
+
+      {/* A node's chat full screen, over both views. */}
+      <RenderIf condition={!!fullChatNode}>
+        <div className="absolute inset-0 z-30 bg-background bg-(image:--gradient-panel) motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-2">
+          <FullNodeChat
+            nodeId={fullChatNode?._id as Id<"nodes">}
+            nodes={nodes}
+            onCollapse={() =>
+              replaceQuery((q) => {
+                q.delete("chat");
+                q.delete("doc");
+                q.set("panel", fullChatId!);
+                q.set("tab", "chat");
+              })
+            }
+            onNodeChange={(id) => replaceQuery((q) => q.set("chat", id))}
+            docOpen={searchParams.get("doc") === "1"}
+            onDocOpenChange={(open) => replaceQuery((q) => (open ? q.set("doc", "1") : q.delete("doc")))}
+          />
+        </div>
+      </RenderIf>
     </div>
   );
 }
