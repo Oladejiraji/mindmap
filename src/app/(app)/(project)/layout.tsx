@@ -1,5 +1,4 @@
 import type { ReactNode } from "react";
-import { cookies } from "next/headers";
 import { api } from "@convex/api";
 import { ProjectShell } from "@/components/project/project-shell";
 import { InitialOrgProvider } from "@/components/project/initial-org";
@@ -15,17 +14,15 @@ export default async function ProjectLayout({
   // (the client's live query takes over once it connects). So do the
   // viewer and their org, for the New project page: fetched here, once,
   // rather than by the page on every visit.
-  const [, initialTabs, initialOrg, cookieStore] = await Promise.all([
+  const [, initialTabs, initialOrg] = await Promise.all([
     requireOnboarded(),
     fetchAuthQuery(api.tabs.list, {}).catch(() => undefined),
     fetchAuthQuery(api.organizations.current, {}).catch(() => undefined),
-    cookies(),
   ]);
 
-  const defaultOpen = cookieStore.get("sidebar_state")?.value !== "false";
   return (
     <InitialOrgProvider value={initialOrg}>
-      <ProjectShell defaultOpen={defaultOpen} initialTabs={initialTabs}>
+      <ProjectShell initialTabs={initialTabs}>
         {children}
       </ProjectShell>
     </InitialOrgProvider>
