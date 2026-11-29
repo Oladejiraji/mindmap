@@ -43,6 +43,8 @@ import { DocumentPreviewsProvider, useSuggestionPreviews } from "./suggestion-pr
 import { useTidy } from "./use-tidy";
 import { ZoomControls } from "./zoom-controls";
 import { CanvasContextMenu } from "./canvas-context-menu";
+import { useCanvasFileDrop } from "./canvas-file-drop";
+import { dropPositions } from "@/lib/dropped-files";
 
 /*
  * A project's canvas: its nodes as cards where they were put, and the
@@ -228,6 +230,16 @@ function Canvas({ projectId }: { projectId: Id<"projects"> }) {
   // The node in focus, if it's still there. A group has nothing of its own to show.
   const focusId = searchParams.get("focus");
   const focused = focusId ? nodes?.find((n) => n._id === focusId && n.data.type !== "group") : undefined;
+
+  // Dropped markdown files become documents, in a row from where they fell.
+  const fileDrop = useCanvasFileDrop({
+    enabled: !focused,
+    onDocuments: (documents, at) => {
+      const positions = dropPositions(documents.length, screenToFlowPosition(at), NODE_META.document.defaultSize.width);
+      void edits.importDocuments(documents.map((doc, i) => ({ ...doc, position: positions[i] })));
+    },
+  });
+
   const leaveFocus = useCallback(() => {
     if (focusedHereRef.current) router.back();
     else router.replace(routes.project(projectId));
@@ -301,8 +313,11 @@ function Canvas({ projectId }: { projectId: Id<"projects"> }) {
       data-ready-project={projectId}
       onMouseMove={(e) => (pointerRef.current = { x: e.clientX, y: e.clientY })}
       onMouseLeave={() => (pointerRef.current = null)}
+      {...fileDrop.handlers}
       className="@container relative h-full w-full overflow-hidden"
     >
+      {fileDrop.overlay}
+      {fileDrop.dialog}
       <CanvasActionsProvider value={actions}>
         <DocumentPreviewsProvider value={previews.documents}>
           {/* The canvas stays mounted under a node in focus, so zoom and pan survive. */}

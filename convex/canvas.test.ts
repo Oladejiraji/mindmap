@@ -81,6 +81,61 @@ describe("nodes", () => {
   });
 });
 
+describe("dropping markdown files", () => {
+  const at = (x: number) => ({ x, y: 0 });
+
+  test("each file becomes a document with its text", async () => {
+    const { alice, projectId } = await project();
+    const ids = await alice.mutation(api.nodes.importDocuments, {
+      projectId,
+      documents: [
+        { title: "Plan", content: "# Plan\n\nShip it.", position: at(0) },
+        { title: "Notes", content: "- one", position: at(400) },
+      ],
+    });
+    expect(ids).toHaveLength(2);
+    const nodes = await alice.query(api.nodes.list, { projectId });
+    expect(nodes.filter((n) => n.data.type === "document").map((n) => n.title)).toEqual(["Plan", "Notes"]);
+    expect(await alice.query(api.documents.get, { nodeId: ids[0] })).toEqual({ content: "# Plan\n\nShip it.", version: 1 });
+  });
+
+  test("a blank or long name is cut to fit, never refused", async () => {
+    const { alice, projectId } = await project();
+    const [blank, long] = await alice.mutation(api.nodes.importDocuments, {
+      projectId,
+      documents: [
+        { title: "  ", content: "x", position: at(0) },
+        { title: "a".repeat(300), content: "y", position: at(400) },
+      ],
+    });
+    const nodes = await alice.query(api.nodes.list, { projectId });
+    expect(nodes.find((n) => n._id === blank)?.title).toBe("Untitled");
+    expect(nodes.find((n) => n._id === long)?.title).toHaveLength(120);
+  });
+
+  test("all or nothing: a file that's too long adds none", async () => {
+    const { alice, projectId } = await project();
+    await expect(
+      alice.mutation(api.nodes.importDocuments, {
+        projectId,
+        documents: [
+          { title: "Fine", content: "ok", position: at(0) },
+          { title: "Huge", content: "x".repeat(200_001), position: at(400) },
+        ],
+      }),
+    ).rejects.toThrow();
+    const nodes = await alice.query(api.nodes.list, { projectId });
+    expect(nodes.filter((n) => n.data.type === "document")).toEqual([]);
+  });
+
+  test("not into someone else's project", async () => {
+    const { bob, projectId } = await project();
+    await expect(
+      bob.mutation(api.nodes.importDocuments, { projectId, documents: [{ title: "x", content: "y", position: at(0) }] }),
+    ).rejects.toMatchObject(NOT_FOUND);
+  });
+});
+
 describe("connections", () => {
   test("a document connects into a chat", async () => {
     const { alice, projectId, chatId } = await project();
