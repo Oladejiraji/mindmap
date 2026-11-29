@@ -9,11 +9,11 @@ import { handleError } from "@/lib/handle-error";
 import { renameProjectOptimistic, togglePinOptimistic } from "@/lib/optimistic";
 import { useAuthedConvexQuery } from "@/lib/use-authed-query";
 import { routes } from "@/lib/routes";
-import { useSidebar } from "@/components/ui/sidebar";
+import Link from "next/link";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { RenderIf } from "@/components/shared/render-if";
-import { SidebarToggleIcon } from "@/components/icons/sidebar-toggle";
+import { HomeIcon } from "@/components/icons/sidebar-toggle";
 import { cn } from "@/lib/utils";
 import type { OpenTabs } from "./tab-strip";
 import { TabSwitcher } from "./tab-switcher";
@@ -30,7 +30,6 @@ import { useCloseTab, useClosedTabs } from "./use-close-tab";
 const MAX_TITLE = 120;
 export function MobileTabBar({ initialTabs }: { initialTabs?: OpenTabs }) {
   const pathname = usePathname();
-  const { toggleSidebar } = useSidebar();
   const { data: liveTabs } = useAuthedConvexQuery(api.tabs.list, {});
   const tabs = liveTabs ?? initialTabs;
   const onNewProject = pathname === routes.newProject;
@@ -118,13 +117,13 @@ export function MobileTabBar({ initialTabs }: { initialTabs?: OpenTabs }) {
 
   return (
     <div className="flex h-12 shrink-0 items-center gap-1 px-1 md:hidden">
-      <button
-        onClick={toggleSidebar}
-        aria-label="Open sidebar"
+      <Link
+        href={routes.home}
+        aria-label="Home"
         className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-xl text-fg-tertiary outline-none transition-colors active:bg-transparent-hover focus-visible:ring-3 focus-visible:ring-ring/50"
       >
-        <SidebarToggleIcon className="size-4" />
-      </button>
+        <HomeIcon className="size-4" />
+      </Link>
       <div className="min-w-0 flex-1 px-1">
         <RenderIf condition={!!title && renaming}>
           <input

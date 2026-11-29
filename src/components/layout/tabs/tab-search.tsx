@@ -3,7 +3,8 @@
 import { useId, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Popover } from "@base-ui/react/popover";
-import { ChevronDown, Search } from "lucide-react";
+import { Search } from "lucide-react";
+import { TabsIcon } from "@/components/icons/tabs-icon";
 import type { Doc } from "@convex/dataModel";
 import { CloseIcon } from "@/components/icons/close-icon";
 import { NodeTabIcon } from "@/components/icons/node-tab-icon";
@@ -74,14 +75,14 @@ export function TabSearch({
         aria-keyshortcuts="Alt+K"
         className="relative  mb-1 flex size-8 shrink-0 cursor-pointer items-center justify-center self-end rounded-xl bg-component text-fg-tertiary outline-none transition-colors hover:bg-component-hover hover:text-fg-primary focus-visible:ring-3 focus-visible:ring-ring/50 data-popup-open:bg-component-active data-popup-open:text-fg-primary"
       >
-        <ChevronDown className="size-4" />
+        <TabsIcon className="size-4" />
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Positioner
           side="bottom"
-          align="start"
+          align="end"
           sideOffset={10}
-          alignOffset={4}
+          alignOffset={-4}
           className="z-50"
         >
           <Popover.Popup

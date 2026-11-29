@@ -15,6 +15,8 @@ import { routes } from "@/lib/routes";
 import { prefetchPage } from "@/lib/prefetch";
 import { cn } from "@/lib/utils";
 import { RenderIf } from "@/components/shared/render-if";
+import { HomeIcon } from "@/components/icons/sidebar-toggle";
+import { Tip } from "@/components/ui/tooltip";
 import { renameProjectOptimistic, reorderTabsOptimistic, togglePinOptimistic } from "@/lib/optimistic";
 import { Tab, pinnedTabBox, tabBox, type TabData } from "./tab";
 import { TabSurface, useTabSurface } from "./tab-surface";
@@ -188,17 +190,22 @@ export function TabStrip({ initialTabs }: { initialTabs?: OpenTabs }) {
     <MotionConfig reducedMotion="user">
       <div
         ref={stripRef}
-        // pl-2: the chevron and tabs start a little in from the panel's left edge.
-        className="relative flex h-11 shrink-0 items-end gap-1 pl-2 max-md:hidden"
+        // px-2: Home and the tab search sit a little in from the panel's edges.
+        className="relative flex h-11 shrink-0 items-end gap-1 px-2 max-md:hidden"
       >
         <TabSurface {...surface} />
-        <TabSearch
-          tabs={tabs}
-          activeHref={pathname}
-          onClose={(project) => void close(project)}
-          open={searchOpen}
-          onOpenChange={setSearchOpen}
-        />
+        {/* Home, before the tabs, as Figma's desktop app has it: project
+            pages have no sidebar. */}
+        <Tip label="Home" side="bottom">
+          <Link
+            href={routes.home}
+            aria-label="Home"
+            // Same box as the tab search button at the far right.
+            className="relative mb-1 flex size-8 shrink-0 items-center justify-center self-end rounded-xl bg-component text-fg-tertiary outline-none transition-colors hover:bg-component-hover hover:text-fg-primary focus-visible:ring-3 focus-visible:ring-ring/50"
+          >
+            <HomeIcon className="size-4" />
+          </Link>
+        </Tip>
         <motion.div
           ref={scrollerRef}
           role="tablist"
@@ -265,7 +272,7 @@ export function TabStrip({ initialTabs }: { initialTabs?: OpenTabs }) {
                   // momentum, and a stiff spring instead of Motion's soft default.
                   dragMomentum={false}
                   // Stay inside the scroller: past its edge (e.g. over the
-                  // search button) the tab's contents would be clipped while
+                  // Home button) the tab's contents would be clipped while
                   // its surface isn't. Only for the tab being pressed: with a
                   // ref here from the start, Motion watches the strip's size
                   // and shifts every tab when it changes (e.g. the side panel
@@ -341,6 +348,14 @@ export function TabStrip({ initialTabs }: { initialTabs?: OpenTabs }) {
           </Link>
           </Reorder.Group>
         </motion.div>
+        {/* Open tabs, at the far right as in Figma's desktop app. */}
+        <TabSearch
+          tabs={tabs}
+          activeHref={pathname}
+          onClose={(project) => void close(project)}
+          open={searchOpen}
+          onOpenChange={setSearchOpen}
+        />
       </div>
     </MotionConfig>
     {/* Right after the strip, so it can find it and runs before hydration. */}
