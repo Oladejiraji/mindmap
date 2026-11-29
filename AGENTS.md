@@ -14,14 +14,15 @@ A spatial thinking tool where you build structured knowledge through AI-assisted
 
 - **Package manager: pnpm.** Never use `npm` or `yarn`. All install/run commands go through `pnpm`.
 - **Messages are append-only.** No edits, no deletes once finalized. The chat is a record of exploration.
-- **Node is the primary entity, chat is secondary.** A node can exist without a chat. Content is a BlockNote document. Context inheritance flows through serialized block content, not messages.
-- **Auth checks are manual.** Convex has no row-level security. Every query/mutation that touches a `node`, `chat`, or `message` must verify ownership via the thread/node's `userId`.
+- **Everything on the canvas is a typed node.** Chat, document and group today. A node type is a module on each side (`convex/nodeTypes/`, `src/components/nodes/`); nothing else switches on types. See [canvas-graph.md](./doc/canvas-graph.md).
+- **Context flows through connections.** A connection's `to` reads its `from`, and a node reads everything upstream of it. Only types that receive can be connected into.
+- **Auth checks are manual, through the project.** Convex has no row-level security. Every function gets its rows through `convex/lib/access` (`requireProject`, `requireNode`, …), which checks the project.
 - **LLM calls happen in Convex actions**, not mutations or queries. Actions read context via `ctx.runQuery` and write results via `ctx.runMutation`.
 
 ## Stack notes
 
 - **Backend: Convex.** Schema and functions live in `convex/`. Mutations for writes (transactional), queries for reads (reactive), actions for external/LLM calls (non-reactive).
-- **BlockNote.** Node content uses BlockNote (`@blocknote/react` + `@blocknote/mantine`). Content stored as BlockNote JSON, serialized to markdown for context inheritance.
+- **Tiptap and markdown.** A document's text is markdown, edited with Tiptap (`src/components/editor/`), and stored in the `documents` table, apart from its node.
 - **Tailwind v4.** No `tailwind.config.ts`. Plugins and theme are declared in `src/app/globals.css` via `@import`, `@plugin`, and `@theme`. `tailwindcss-motion` is already wired there.
 - **React Flow CSS.** When you first use `@xyflow/react`, import its stylesheet once at the top of the component that renders the canvas: `import "@xyflow/react/dist/style.css";`.
 
