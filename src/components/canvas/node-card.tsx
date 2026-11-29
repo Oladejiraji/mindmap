@@ -1,7 +1,7 @@
 "use client";
 
 import { memo } from "react";
-import { Handle, Position, type Node as FlowNode, type NodeProps } from "@xyflow/react";
+import { Handle, NodeResizer, Position, type Node as FlowNode, type NodeProps } from "@xyflow/react";
 import type { Doc } from "@convex/dataModel";
 import { RenderIf } from "@/components/shared/render-if";
 import { nodeMeta } from "@/components/nodes/meta";
@@ -13,6 +13,9 @@ import { NodeTitle } from "./nodes/node-title";
 
 /** A node on the canvas, as React Flow holds it: the node row, nothing derived. */
 export type CardNode = FlowNode<{ node: Doc<"nodes"> }, "card">;
+
+/** The smallest a card can be resized to: room for its header and a few lines. */
+const MIN_SIZE = { width: 240, height: 160 };
 
 const handle =
   "size-3! rounded-full! border-2! border-white! bg-foreground/25! opacity-0 transition-opacity group-hover:opacity-100";
@@ -54,6 +57,15 @@ export const NodeCard = memo(function NodeCard({ data: { node }, selected }: Nod
       <div className="nowheel nodrag min-h-0 flex-1 cursor-default">{View && <View node={node} mode="canvas" />}</div>
 
       <Handle type="source" position={Position.Right} className={handle} />
+
+      <NodeResizer
+        isVisible={selected}
+        minWidth={MIN_SIZE.width}
+        minHeight={MIN_SIZE.height}
+        lineClassName="border-transparent!"
+        handleClassName="size-2.5! rounded-full! border-2! border-white! bg-ring!"
+        onResizeEnd={(_, { x, y, width, height }) => actions.resize(node._id, { width, height }, { x, y })}
+      />
     </div>
   );
 });

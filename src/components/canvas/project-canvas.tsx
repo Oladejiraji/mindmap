@@ -1,16 +1,20 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import {
   ReactFlow,
   ReactFlowProvider,
   MiniMap,
   useReactFlow,
+  type Connection,
   type Edge as FlowEdge,
+  type IsValidConnection,
   type NodeTypes,
+  type OnConnectEnd,
   type OnNodeDrag,
   type OnSelectionChangeFunc,
   type Viewport,
+  type XYPosition,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -18,13 +22,17 @@ import { useReducedMotion } from "motion/react";
 import { useMutation } from "convex/react";
 import type { Id } from "@convex/dataModel";
 import { api } from "@convex/api";
+import { NODE_META } from "@/components/nodes/meta";
+import { upstreamEdges } from "@/lib/graph";
 import { handleError } from "@/lib/handle-error";
 import { routes } from "@/lib/routes";
 import { getStorageItem, setStorageItem } from "@/lib/storage";
 import { useAuthedConvexQuery } from "@/lib/use-authed-query";
 import { CanvasActionsProvider, type CanvasActions } from "./canvas-actions";
+import { CanvasShortcuts } from "./canvas-shortcuts";
 import { NodeCard, type CardNode } from "./node-card";
 import { useCanvasCommands } from "./use-canvas-commands";
+import { useCanvasKeys } from "./use-canvas-keys";
 import { useFlowNodes } from "./use-flow-nodes";
 import { ZoomControls } from "./zoom-controls";
 
@@ -36,6 +44,9 @@ import { ZoomControls } from "./zoom-controls";
  */
 
 const nodeTypes: NodeTypes = { card: NodeCard };
+
+/** The types you add by hand. */
+type NewNodeType = "chat" | "document";
 
 export function ProjectCanvas({ projectId }: { projectId: Id<"projects"> }) {
   return (
@@ -50,14 +61,21 @@ function Canvas({ projectId }: { projectId: Id<"projects"> }) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const reduceMotion = useReducedMotion();
-  const { fitView } = useReactFlow();
+  const { fitView, screenToFlowPosition } = useReactFlow();
   const { data: nodes, isLoading } = useAuthedConvexQuery(api.nodes.list, { projectId });
   const { data: edges } = useAuthedConvexQuery(api.edges.list, { projectId });
   const { flowNodes, onNodesChange } = useFlowNodes(nodes);
+  const createNode = useMutation(api.nodes.create);
+  const connectNodes = useMutation(api.edges.connect);
   const moveNodes = useMutation(api.nodes.move);
+  const resizeNode = useMutation(api.nodes.resize);
   const renameNode = useMutation(api.nodes.rename);
   const removeNodes = useMutation(api.nodes.remove);
   const [selectedId, setSelectedId] = useState<Id<"nodes"> | null>(null);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  // Where the pointer last was over the canvas, on screen: where C and D add a node.
+  const pointerRef = useRef<{ x: number; y: number } | null>(null);
+  const paneRef = useRef<HTMLDivElement>(null);
 
   // Zoom and pan per project, in this browser (they depend on screen
   // size). Without one, the canvas fits the screen.
@@ -70,16 +88,87 @@ function Canvas({ projectId }: { projectId: Id<"projects"> }) {
       rename: (nodeId, title) => {
         renameNode({ nodeId, title }).catch((err) => handleError(err, "Failed to rename"));
       },
+      resize: (nodeId, size, position) => {
+        resizeNode({ nodeId, size, position }).catch((err) => handleError(err, "Failed to resize"));
+      },
       remove: (nodeIds) => {
         removeNodes({ nodeIds }).catch((err) => handleError(err, "Failed to delete"));
       },
     }),
-    [router, projectId, renameNode, removeNodes],
+    [router, projectId, renameNode, resizeNode, removeNodes],
   );
 
+  /**
+   * Adds a node with its header's middle at `at`: a point on screen, the
+   * middle of the canvas, or (by default) the pointer if it's over the
+   * canvas.
+   */
+  const addNode = useCallback(
+    (type: NewNodeType, at?: { x: number; y: number } | "middle") => {
+      const pane = paneRef.current?.getBoundingClientRect();
+      const middle = pane && { x: pane.x + pane.width / 2, y: pane.y + pane.height / 2 };
+      const point = at === "middle" ? middle : (at ?? pointerRef.current ?? middle);
+      if (!point) return;
+      const flow = screenToFlowPosition(point);
+      const { width } = NODE_META[type].defaultSize;
+      createNode({ projectId, type, position: { x: flow.x - width / 2, y: flow.y - 20 } }).catch((err) =>
+        handleError(err, "Failed to add a node"),
+      );
+    },
+    [createNode, projectId, screenToFlowPosition],
+  );
+
+  // What the selected node reads: the lines leading into it, all the way back.
+  const upstream = useMemo(
+    () => (selectedId && edges ? upstreamEdges(edges, selectedId) : new Set<string>()),
+    [edges, selectedId],
+  );
   const flowEdges = useMemo<FlowEdge[]>(
-    () => (edges ?? []).map((edge) => ({ id: edge._id, source: edge.from, target: edge.to })),
+    () =>
+      (edges ?? []).map((edge) => ({
+        id: edge._id,
+        source: edge.from,
+        target: edge.to,
+        animated: upstream.has(edge._id),
+        style: upstream.has(edge._id) ? { stroke: "var(--ring)", strokeWidth: 2 } : undefined,
+      })),
+    [edges, upstream],
+  );
+
+  // Only into a node that receives (only those have a left handle), not
+  // into itself, and not twice. Loops are refused by the server.
+  const isValidConnection: IsValidConnection = useCallback(
+    ({ source, target }) =>
+      source !== target && !(edges ?? []).some((edge) => edge.from === source && edge.to === target),
     [edges],
+  );
+
+  const onConnect = useCallback(
+    ({ source, target }: Connection) => {
+      connectNodes({ from: source as Id<"nodes">, to: target as Id<"nodes"> }).catch((err) =>
+        handleError(err, "Couldn't connect those"),
+      );
+    },
+    [connectNodes],
+  );
+
+  // A connection dragged out from a node and dropped on empty canvas: a
+  // new chat there, reading that node, its left handle where it was dropped.
+  const onConnectEnd: OnConnectEnd = useCallback(
+    (event, connection) => {
+      if (connection.isValid || connection.fromHandle?.type !== "source" || !connection.fromNode) return;
+      if (!(event.target as Element).closest(".react-flow__pane")) return;
+      const { clientX, clientY } = "changedTouches" in event ? event.changedTouches[0] : event;
+      const flow: XYPosition = screenToFlowPosition({ x: clientX, y: clientY });
+      const { height } = NODE_META.chat.defaultSize;
+      createNode({
+        projectId,
+        type: "chat",
+        position: { x: flow.x, y: flow.y - height / 2 },
+        connectFrom: connection.fromNode.id as Id<"nodes">,
+      }).catch((err) => handleError(err, "Failed to add a chat"));
+    },
+    [createNode, projectId, screenToFlowPosition],
   );
 
   // Saves where everything dragged was dropped (one node, or a selection).
@@ -101,13 +190,20 @@ function Canvas({ projectId }: { projectId: Id<"projects"> }) {
     [fitView, reduceMotion],
   );
 
+  const canvasShown = !searchParams.get("focus") && pathname === routes.project(projectId);
+  const toggleShortcuts = useCallback(() => setShortcutsOpen((open) => !open), []);
+  const newChat = useCallback(() => addNode("chat"), [addNode]);
+  const newDocument = useCallback(() => addNode("document"), [addNode]);
+  useCanvasKeys({ enabled: canvasShown, onNewChat: newChat, onNewDocument: newDocument, onToggleHelp: toggleShortcuts });
   useCanvasCommands({
     projectId,
     nodes,
     selectedId,
-    canvasShown: !searchParams.get("focus") && pathname === routes.project(projectId),
+    canvasShown,
     actions,
+    addNode: (type) => addNode(type, "middle"),
     zoomToFit,
+    toggleShortcuts,
   });
 
   if (isLoading) return null;
@@ -115,7 +211,13 @@ function Canvas({ projectId }: { projectId: Id<"projects"> }) {
   return (
     // data-ready-project: the project has drawn; the phone's tab switcher
     // waits for it before revealing the page.
-    <div data-ready-project={projectId} className="@container relative h-full w-full overflow-hidden">
+    <div
+      ref={paneRef}
+      data-ready-project={projectId}
+      onMouseMove={(e) => (pointerRef.current = { x: e.clientX, y: e.clientY })}
+      onMouseLeave={() => (pointerRef.current = null)}
+      className="@container relative h-full w-full overflow-hidden"
+    >
       <CanvasActionsProvider value={actions}>
         <ReactFlow<CardNode>
           nodes={flowNodes}
@@ -123,6 +225,13 @@ function Canvas({ projectId }: { projectId: Id<"projects"> }) {
           onNodesChange={onNodesChange}
           onNodeDragStop={onNodeDragStop}
           onSelectionChange={onSelectionChange}
+          onConnect={onConnect}
+          onConnectEnd={onConnectEnd}
+          isValidConnection={isValidConnection}
+          // ⌘-click (Ctrl-click) on empty canvas: a chat there.
+          onPaneClick={(e) => {
+            if (e.metaKey || e.ctrlKey) addNode("chat", { x: e.clientX, y: e.clientY });
+          }}
           nodeTypes={nodeTypes}
           fitView={!savedViewport}
           fitViewOptions={{ padding: 0.4 }}
@@ -140,6 +249,7 @@ function Canvas({ projectId }: { projectId: Id<"projects"> }) {
             className="bg-muted/50! border! border-border! rounded-xl! shadow-default!"
           />
         </ReactFlow>
+        <CanvasShortcuts expanded={shortcutsOpen} onExpandedChange={setShortcutsOpen} />
       </CanvasActionsProvider>
     </div>
   );

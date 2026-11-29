@@ -2,6 +2,7 @@
 
 import { createContext, useContext } from "react";
 import type { Id } from "@convex/dataModel";
+import type { NodeSize } from "@/components/nodes/meta";
 
 /**
  * What a card can ask the canvas to do. Given through context, so card
@@ -11,6 +12,8 @@ import type { Id } from "@convex/dataModel";
 export type CanvasActions = {
   focus: (nodeId: Id<"nodes">) => void;
   rename: (nodeId: Id<"nodes">, title: string) => void;
+  /** Saves a card's new size, and where it is if a top or left edge moved. */
+  resize: (nodeId: Id<"nodes">, size: NodeSize, position: { x: number; y: number }) => void;
   remove: (nodeIds: Id<"nodes">[]) => void;
 };
 

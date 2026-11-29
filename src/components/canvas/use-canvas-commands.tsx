@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useMutation } from "convex/react";
-import { Maximize, Maximize2, Trash2 } from "lucide-react";
+import { Keyboard, Maximize, Maximize2, Trash2 } from "lucide-react";
 import type { Doc, Id } from "@convex/dataModel";
 import { api } from "@convex/api";
 import { useCommands } from "@/lib/commands/registry";
@@ -10,13 +10,14 @@ import type { Command } from "@/lib/commands/types";
 import { handleError } from "@/lib/handle-error";
 import { routes } from "@/lib/routes";
 import { useAuthedConvexQuery } from "@/lib/use-authed-query";
+import { NODE_META } from "@/components/nodes/meta";
 import type { CanvasActions } from "./canvas-actions";
 
 /**
  * The canvas's commands, run by the same actions as its cards and keys:
- * the selected node's (focus, delete), and the project's (zoom to fit,
- * delete the project). Only while the canvas is showing, not under a node
- * in focus.
+ * the selected node's (focus, delete), and the project's (add a chat or
+ * document, zoom to fit, the shortcut list, delete the project). Only
+ * while the canvas is showing, not under a node in focus.
  */
 export function useCanvasCommands({
   projectId,
@@ -24,7 +25,9 @@ export function useCanvasCommands({
   selectedId,
   canvasShown,
   actions,
+  addNode,
   zoomToFit,
+  toggleShortcuts,
 }: {
   projectId: Id<"projects">;
   nodes: Doc<"nodes">[] | undefined;
@@ -32,7 +35,10 @@ export function useCanvasCommands({
   selectedId: Id<"nodes"> | null;
   canvasShown: boolean;
   actions: CanvasActions;
+  /** Adds a node in the middle of the canvas. */
+  addNode: (type: "chat" | "document") => void;
   zoomToFit: () => void;
+  toggleShortcuts: () => void;
 }) {
   const router = useRouter();
   const { data: project } = useAuthedConvexQuery(api.projects.get, { projectId });
@@ -63,8 +69,34 @@ export function useCanvasCommands({
   useCommands("canvas", () => {
     if (!canvasShown) return [];
     const name = project?.name || "Untitled";
+    const ChatIcon = NODE_META.chat.icon;
+    const DocumentIcon = NODE_META.document.icon;
     return [
+      {
+        id: "canvas:new-chat",
+        title: "New chat",
+        keywords: ["add", "node", "ask", "ai"],
+        icon: <ChatIcon />,
+        shortcut: "new-chat",
+        run: () => addNode("chat"),
+      },
+      {
+        id: "canvas:new-document",
+        title: "New document",
+        keywords: ["add", "node", "write", "notes"],
+        icon: <DocumentIcon />,
+        shortcut: "new-document",
+        run: () => addNode("document"),
+      },
       { id: "canvas:fit", title: "Zoom to fit", keywords: ["view", "all", "center"], icon: <Maximize />, run: zoomToFit },
+      {
+        id: "canvas:shortcuts",
+        title: "Show canvas shortcuts",
+        keywords: ["keys", "help", "hotkeys"],
+        icon: <Keyboard />,
+        shortcut: "canvas-shortcuts",
+        run: toggleShortcuts,
+      },
       {
         id: "canvas:delete-project",
         title: "Delete project",

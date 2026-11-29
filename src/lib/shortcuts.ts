@@ -162,6 +162,24 @@ export const SHORTCUTS = [
     group: "Canvas",
     shortcuts: [
       {
+        id: "new-chat",
+        combo: ["C"],
+        label: "New chat",
+        hint: "Add a chat where the pointer is. ⌘-click empty canvas does too.",
+      },
+      {
+        id: "new-document",
+        combo: ["D"],
+        label: "New document",
+        hint: "Add a document where the pointer is.",
+      },
+      {
+        id: "canvas-shortcuts",
+        combo: ["?"],
+        label: "Shortcuts",
+        hint: "Show or hide the canvas shortcut list.",
+      },
+      {
         id: "zoom",
         combo: ["+", "−"],
         label: "Zoom",

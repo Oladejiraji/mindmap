@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import { requireNode, requireNodes, requireProject } from "./lib/access";
 import { userMutation, userQuery } from "./lib/functions";
 import {
+  checkConnection,
   deleteNodes,
   insertNode,
   liveNodes,
@@ -37,7 +38,12 @@ export const get = userQuery({
   },
 });
 
-/** Makes a node of a type you add by hand. */
+/**
+ * Makes a node of a type you add by hand. With `connectFrom`, also
+ * connects that node into it, in the same transaction (a connection
+ * dragged out to empty canvas): if the connection isn't allowed, no node
+ * is made either.
+ */
 export const create = userMutation({
   args: {
     projectId: v.id("projects"),
@@ -45,9 +51,11 @@ export const create = userMutation({
     position: positionValidator,
     title: v.optional(v.string()),
     size: v.optional(sizeValidator),
+    connectFrom: v.optional(v.id("nodes")),
   },
   handler: async (ctx, args) => {
     await requireProject(ctx, args.projectId);
+    const from = args.connectFrom && (await requireNode(ctx, args.connectFrom)).node;
     const nodeId = await insertNode(ctx, {
       projectId: args.projectId,
       userId: ctx.userId,
@@ -56,6 +64,10 @@ export const create = userMutation({
       size: args.size,
       data: { type: args.type },
     });
+    if (from) {
+      await checkConnection(ctx, from, (await ctx.db.get(nodeId))!);
+      await ctx.db.insert("edges", { projectId: args.projectId, userId: ctx.userId, from: from._id, to: nodeId });
+    }
     await ctx.db.patch(args.projectId, { updatedAt: Date.now() });
     return nodeId;
   },
@@ -78,13 +90,21 @@ export const move = userMutation({
   },
 });
 
-/** Sets the card's size, or (with `null`) back to the type's default. */
+/**
+ * Sets the card's size, or (with `null`) back to the type's default.
+ * Resizing from a top or left edge moves the card too: pass where it is now.
+ */
 export const resize = userMutation({
-  args: { nodeId: v.id("nodes"), size: v.union(sizeValidator, v.null()) },
+  args: {
+    nodeId: v.id("nodes"),
+    size: v.union(sizeValidator, v.null()),
+    position: v.optional(positionValidator),
+  },
   handler: async (ctx, args) => {
     await requireNode(ctx, args.nodeId);
     if (args.size) checkSize(args.size);
-    await ctx.db.patch(args.nodeId, { size: args.size ?? undefined });
+    if (args.position) checkPosition(args.position);
+    await ctx.db.patch(args.nodeId, { size: args.size ?? undefined, ...(args.position && { position: args.position }) });
     return null;
   },
 });

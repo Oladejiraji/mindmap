@@ -50,6 +50,9 @@ describe("nodes", () => {
     const node = await alice.query(api.nodes.get, { nodeId: doc });
     expect(node).toMatchObject({ position: { x: 300, y: 20 }, size: { width: 400, height: 300 }, title: "Brief" });
 
+    await alice.mutation(api.nodes.resize, { nodeId: doc, size: { width: 380, height: 300 }, position: { x: 280, y: 20 } });
+    expect(await alice.query(api.nodes.get, { nodeId: doc })).toMatchObject({ position: { x: 280, y: 20 } });
+
     await alice.mutation(api.nodes.resize, { nodeId: doc, size: null });
     expect((await alice.query(api.nodes.get, { nodeId: doc })).size).toBeUndefined();
   });
@@ -84,6 +87,27 @@ describe("connections", () => {
     const doc = await newNode(alice, projectId, "document", "Notes");
     const edgeId = await alice.mutation(api.edges.connect, { from: doc, to: chatId });
     expect(await alice.query(api.edges.list, { projectId })).toMatchObject([{ _id: edgeId, from: doc, to: chatId }]);
+  });
+
+  test("a node can be made already connected from another", async () => {
+    const { alice, projectId } = await project();
+    const doc = await newNode(alice, projectId, "document", "Notes");
+    const chat = await alice.mutation(api.nodes.create, {
+      projectId,
+      type: "chat",
+      position: { x: 400, y: 0 },
+      connectFrom: doc,
+    });
+    expect(await alice.query(api.edges.list, { projectId })).toMatchObject([{ from: doc, to: chat }]);
+  });
+
+  test("if that connection isn't allowed, no node is made", async () => {
+    const { alice, projectId, chatId } = await project();
+    const before = await alice.query(api.nodes.list, { projectId });
+    await expect(
+      alice.mutation(api.nodes.create, { projectId, type: "document", position: { x: 0, y: 0 }, connectFrom: chatId }),
+    ).rejects.toMatchObject(code("CANNOT_RECEIVE"));
+    expect(await alice.query(api.nodes.list, { projectId })).toEqual(before);
   });
 
   test("only types that receive can be connected into", async () => {
