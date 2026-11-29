@@ -208,7 +208,8 @@ export function ChatScroller({
           // pushes it down, jumping your message to the top before the glide.
           "[overflow-anchor:none]",
           // A size container: the current turn's height is set from it (cqh).
-          "min-h-0 flex-1 overflow-y-auto overscroll-contain @container-[size]",
+          // Never sideways: wide content (code, tables) scrolls inside itself.
+          "min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain @container-[size]",
           // Messages fade out at the edges instead of meeting a hard line.
           FADES[fade],
         )}
