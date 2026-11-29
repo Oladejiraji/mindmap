@@ -22,6 +22,7 @@ import { RenderIf } from "@/components/shared/render-if";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PaletteRow } from "./palette-row";
 import { useGlobalCommands } from "./use-global-commands";
+import { useSequenceShortcuts } from "./use-sequence-shortcuts";
 
 /*
  * ⌘K (Ctrl+K), from anywhere: the commands for where you are, and a
@@ -46,6 +47,7 @@ export function CommandPalette() {
   const listId = useId();
   const [contentRef, contentHeight] = useElementHeight();
   useGlobalCommands();
+  useSequenceShortcuts();
 
   // ⌘K from anywhere, typing included: it's the way in.
   useEffect(() => {

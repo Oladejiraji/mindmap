@@ -73,6 +73,11 @@ export function collectCommands(sources: Iterable<CommandSource>): Command[] {
   });
 }
 
+/** Every command available now, read outside React (by key listeners). */
+export function currentCommands(): Command[] {
+  return collectCommands(state.sources);
+}
+
 /** The palette's open state and the command sources, for the palette itself. */
 export function useCommandPalette() {
   const { open, sources } = useRegistry();

@@ -3,12 +3,12 @@
 import type { ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
 import type { PaletteItem } from "@/lib/commands/palette-items";
-import { shortcutCombo } from "@/lib/shortcuts";
+import { findShortcut } from "@/lib/shortcuts";
 import { FolderPlusIcon } from "@/components/icons/folder-icons";
 import { LeafNodeIcon } from "@/components/icons/node-icons";
 import { NodeTabIcon } from "@/components/icons/node-tab-icon";
 import { RenderIf } from "@/components/shared/render-if";
-import { Kbd } from "@/components/ui/kbd";
+import { ShortcutKeys } from "@/components/ui/shortcut-keys";
 import { cn } from "@/lib/utils";
 import { Highlighted } from "./highlighted";
 
@@ -66,11 +66,11 @@ export function PaletteRow({
 function describe(item: PaletteItem): { icon: ReactNode; title: string; detail?: string; aside?: ReactNode } {
   switch (item.kind) {
     case "command": {
-      const keys = item.command.shortcut ? shortcutCombo(item.command.shortcut) : [];
+      const shortcut = item.command.shortcut && findShortcut(item.command.shortcut);
       return {
         icon: item.command.icon ?? <ChevronRight />,
         title: item.command.title,
-        aside: keys.map((key) => <Kbd key={key}>{key}</Kbd>),
+        aside: shortcut ? <ShortcutKeys shortcut={shortcut} /> : undefined,
       };
     }
     case "node":

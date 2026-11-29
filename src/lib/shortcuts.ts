@@ -8,6 +8,8 @@ export type Shortcut = {
   /** For looking a shortcut up from elsewhere (the command palette). */
   id: string;
   combo: readonly string[];
+  /** Pressed one after the other ("G then H"), not together. */
+  sequence?: boolean;
   label: string;
   hint: string;
 };
@@ -36,18 +38,138 @@ export const SHORTCUTS = [
     ],
   },
   {
+    group: "Navigation",
+    // Run through the palette's commands (use-sequence-shortcuts), so each
+    // works only where its command is offered.
+    shortcuts: [
+      {
+        id: "go-home",
+        combo: ["G", "H"],
+        sequence: true,
+        label: "Home",
+        hint: "Go to Home.",
+      },
+      {
+        id: "go-get-started",
+        combo: ["G", "G"],
+        sequence: true,
+        label: "Get started",
+        hint: "Go to the guide.",
+      },
+      {
+        id: "go-account",
+        combo: ["G", "A"],
+        sequence: true,
+        label: "Account",
+        hint: "Go to Account settings.",
+      },
+      {
+        id: "go-preferences",
+        combo: ["G", "P"],
+        sequence: true,
+        label: "Preferences",
+        hint: "Go to Preferences.",
+      },
+      {
+        id: "go-hotkeys",
+        combo: ["G", "K"],
+        sequence: true,
+        label: "Hotkeys",
+        hint: "Go to this list.",
+      },
+      {
+        id: "go-workspace",
+        combo: ["G", "W"],
+        sequence: true,
+        label: "Workspace",
+        hint: "Go to Workspace settings.",
+      },
+      {
+        id: "go-teams",
+        combo: ["G", "T"],
+        sequence: true,
+        label: "Teams",
+        hint: "Go to Teams settings.",
+      },
+      {
+        id: "go-chat",
+        combo: ["G", "C"],
+        sequence: true,
+        label: "Chat",
+        hint: "With a node's panel open, go to its chat.",
+      },
+      {
+        id: "go-document",
+        combo: ["G", "D"],
+        sequence: true,
+        label: "Document",
+        hint: "With a node's panel open, go to its document.",
+      },
+    ],
+  },
+  {
     group: "Tabs",
     shortcuts: [
-      { id: "go-to-tab", combo: ["⌥", "1–8"], label: "Go to tab", hint: "Go to the tab at that position." },
-      { id: "last-tab", combo: ["⌥", "9"], label: "Last tab", hint: "Go to the last tab." },
-      { id: "step-tab", combo: ["⌥", "[", "]"], label: "Previous / next tab", hint: "Move one tab left or right." },
-      { id: "new-project", combo: ["⌥", "T"], label: "New project", hint: "Open a new project tab." },
-      { id: "close-tab", combo: ["⌥", "W"], label: "Close tab", hint: "Close the tab you're on (not pinned tabs)." },
-      { id: "reopen-tab", combo: ["⌥", "⇧", "T"], label: "Reopen closed tab", hint: "Bring back the last tab you closed." },
-      { id: "search-tabs", combo: ["⌥", "K"], label: "Search tabs", hint: "Find an open tab by name." },
-      { id: "move-between-tabs", combo: ["←", "→"], label: "Move between tabs", hint: "With a tab focused. Home and End jump to the ends." },
-      { id: "rename-tab", combo: ["F2"], label: "Rename tab", hint: "With a tab focused, rename its project." },
-      { id: "close-focused-tab", combo: ["Delete"], label: "Close focused tab", hint: "With a tab focused, close it." },
+      {
+        id: "go-to-tab",
+        combo: ["⌥", "1–8"],
+        label: "Go to tab",
+        hint: "Go to the tab at that position.",
+      },
+      {
+        id: "last-tab",
+        combo: ["⌥", "9"],
+        label: "Last tab",
+        hint: "Go to the last tab.",
+      },
+      {
+        id: "step-tab",
+        combo: ["⌥", "[", "]"],
+        label: "Previous / next tab",
+        hint: "Move one tab left or right.",
+      },
+      {
+        id: "new-project",
+        combo: ["⌥", "T"],
+        label: "New project",
+        hint: "Open a new project tab.",
+      },
+      {
+        id: "close-tab",
+        combo: ["⌥", "W"],
+        label: "Close tab",
+        hint: "Close the tab you're on (not pinned tabs).",
+      },
+      {
+        id: "reopen-tab",
+        combo: ["⌥", "⇧", "T"],
+        label: "Reopen closed tab",
+        hint: "Bring back the last tab you closed.",
+      },
+      {
+        id: "search-tabs",
+        combo: ["⌥", "K"],
+        label: "Search tabs",
+        hint: "Find an open tab by name.",
+      },
+      {
+        id: "move-between-tabs",
+        combo: ["←", "→"],
+        label: "Move between tabs",
+        hint: "With a tab focused. Home and End jump to the ends.",
+      },
+      {
+        id: "rename-tab",
+        combo: ["F2"],
+        label: "Rename tab",
+        hint: "With a tab focused, rename its project.",
+      },
+      {
+        id: "close-focused-tab",
+        combo: ["Delete"],
+        label: "Close focused tab",
+        hint: "With a tab focused, close it.",
+      },
     ],
   },
   {
@@ -134,11 +256,16 @@ export function getShortcutGroup(group: string): readonly Shortcut[] {
   return SHORTCUTS.find((g) => g.group === group)?.shortcuts ?? [];
 }
 
-/** A shortcut's keys, by id. */
-export function shortcutCombo(id: ShortcutId): readonly string[] {
-  for (const group of SHORTCUTS as readonly ShortcutGroup[]) {
-    const shortcut = group.shortcuts.find((s) => s.id === id);
-    if (shortcut) return shortcut.combo;
-  }
-  return [];
+const ALL: readonly Shortcut[] = (
+  SHORTCUTS as readonly ShortcutGroup[]
+).flatMap((g) => g.shortcuts);
+
+/** A shortcut, by id. */
+export function findShortcut(id: ShortcutId): Shortcut | undefined {
+  return ALL.find((s) => s.id === id);
 }
+
+/** The shortcuts pressed one key after another. */
+export const SEQUENCE_SHORTCUTS: readonly Shortcut[] = ALL.filter(
+  (s) => s.sequence,
+);

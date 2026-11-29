@@ -26,13 +26,14 @@ export function usePanelCommands({
     if (!open) return [];
     const commands: Command[] = [
       tab === "content"
-        ? { id: "panel:chat", title: "Go to chat", keywords: ["ask", "ai", "tab"], icon: <ChatIcon />, run: () => setTab("chat") }
-        : { id: "panel:content", title: "Go to document", keywords: ["content", "edit", "tab"], icon: <ContentIcon />, run: () => setTab("content") },
+        ? { id: "panel:chat", title: "Go to chat", group: "navigation", shortcut: "go-chat", keywords: ["ask", "ai", "tab"], icon: <ChatIcon strokeWidth={2} />, run: () => setTab("chat") }
+        : { id: "panel:content", title: "Go to document", group: "navigation", shortcut: "go-document", keywords: ["content", "edit", "tab"], icon: <ContentIcon />, run: () => setTab("content") },
     ];
     if (onFullScreen) {
       commands.push({
         id: "panel:full-screen",
         title: "Open chat full screen",
+        group: "navigation",
         keywords: ["expand", "focus", "maximize"],
         icon: <MaximizeIcon />,
         run: onFullScreen,

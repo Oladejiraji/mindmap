@@ -23,6 +23,8 @@ export function useGlobalCommands() {
     {
       id: "go-home",
       title: "Go to Home",
+      group: "navigation",
+      shortcut: "go-home",
       keywords: ["projects", "all"],
       icon: <HomeIcon />,
       run: () => router.push(routes.home),
@@ -31,6 +33,8 @@ export function useGlobalCommands() {
     {
       id: "get-started",
       title: "Get started",
+      group: "navigation",
+      shortcut: "go-get-started",
       keywords: ["help", "guide", "how"],
       icon: <PartyPopper />,
       run: () => router.push(routes.getStarted),
