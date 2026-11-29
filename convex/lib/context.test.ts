@@ -1,0 +1,120 @@
+import { describe, expect, test } from "vitest";
+import { api } from "../_generated/api";
+import type { Id } from "../_generated/dataModel";
+import { newNode, newProject, setup } from "../test.helpers";
+import { buildPromptContext, toModelInput, type PromptContext } from "./context";
+
+/*
+ * What a reply reads: everything upstream of its node, farthest first,
+ * each node once, then the node's own thread.
+ */
+
+async function canvas() {
+  const users = setup();
+  const { alice } = users;
+  const { projectId, chatId } = await newProject(alice, "Pricing");
+  const doc = async (title: string, content: string) => {
+    const nodeId = await newNode(alice, projectId, "document", title);
+    await alice.mutation(api.documents.save, { nodeId, content });
+    return nodeId;
+  };
+  const connect = (from: Id<"nodes">, to: Id<"nodes">) => alice.mutation(api.edges.connect, { from, to });
+  const read = (nodeId: Id<"nodes">) => users.t.run((ctx) => buildPromptContext(ctx, nodeId));
+  return { ...users, projectId, chatId, doc, connect, read };
+}
+
+const titles = (context: PromptContext | null) => context?.upstream.map((n) => n.title);
+
+describe("buildPromptContext", () => {
+  test("reads everything upstream, farthest first", async () => {
+    const { alice, projectId, chatId, doc, connect, read } = await canvas();
+    // research → summary chat → this chat, and notes → this chat
+    const research = await doc("Research", "Competitors charge $20.");
+    const summary = await newNode(alice, projectId, "chat", "Summary");
+    await connect(research, summary);
+    await connect(summary, chatId);
+    await connect(await doc("Notes", "We want a Team plan."), chatId);
+    expect(titles(await read(chatId))).toEqual(["Research", "Notes", "Summary"]);
+  });
+
+  test("a connected chat is read as its conversation", async () => {
+    const { t, alice, projectId, chatId, connect, read } = await canvas();
+    const earlier = await newNode(alice, projectId, "chat", "Earlier");
+    await connect(earlier, chatId);
+    await t.run(async (ctx) => {
+      const chat = (await ctx.db.query("chats").withIndex("by_nodeId", (q) => q.eq("nodeId", earlier)).unique())!;
+      await ctx.db.insert("messages", { projectId, chatId: chat._id, role: "user", content: "Price?", index: 0 });
+      await ctx.db.insert("messages", { projectId, chatId: chat._id, role: "assistant", content: "$18.", index: 1 });
+      await ctx.db.insert("messages", {
+        projectId,
+        chatId: chat._id,
+        role: "assistant",
+        content: "Oops",
+        index: 2,
+        interrupted: "failed",
+      });
+    });
+    expect((await read(chatId))?.upstream[0]).toMatchObject({ type: "chat", body: "User: Price?\n\nAssistant: $18." });
+  });
+
+  test("a connected group is read as its members, not what's connected into them", async () => {
+    const { alice, projectId, chatId, doc, connect, read } = await canvas();
+    const a = await doc("A", "one");
+    const b = await doc("B", "two");
+    const memberChat = await newNode(alice, projectId, "chat", "Member chat");
+    await connect(await doc("Outside", "not read"), memberChat);
+    const groupId = await alice.mutation(api.groups.create, { nodeIds: [a, b, memberChat] });
+    await connect(groupId, chatId);
+    expect(titles(await read(chatId))?.sort()).toEqual(["A", "B", "Member chat"]);
+  });
+
+  test("leaves out deleted nodes and removed connections", async () => {
+    const { alice, chatId, doc, connect, read } = await canvas();
+    const gone = await doc("Gone", "x");
+    await connect(gone, chatId);
+    await alice.mutation(api.nodes.remove, { nodeIds: [gone] });
+    const cut = await connect(await doc("Cut", "y"), chatId);
+    await alice.mutation(api.edges.disconnect, { edgeId: cut });
+    expect(titles(await read(chatId))).toEqual([]);
+  });
+
+  test("a node reached two ways is read once", async () => {
+    const { alice, projectId, chatId, doc, connect, read } = await canvas();
+    const source = await doc("Source", "x");
+    const left = await newNode(alice, projectId, "chat", "Left");
+    const right = await newNode(alice, projectId, "chat", "Right");
+    await connect(source, left);
+    await connect(source, right);
+    await connect(left, chatId);
+    await connect(right, chatId);
+    expect(titles(await read(chatId))?.filter((t) => t === "Source")).toHaveLength(1);
+  });
+});
+
+describe("toModelInput", () => {
+  const context = (upstream: PromptContext["upstream"], leftOut = 0): PromptContext => ({
+    node: { nodeId: "n" as Id<"nodes">, title: "Chat" },
+    upstream,
+    leftOut,
+    messages: [
+      { role: "user", content: "Hi" },
+      { role: "user", content: "Again" },
+    ],
+  });
+
+  test("puts upstream nodes in the system prompt, and joins turns from the same side", () => {
+    const input = toModelInput(
+      context([{ nodeId: "d" as Id<"nodes">, type: "document", title: 'Plans "v2"', body: "Team $24" }]),
+    );
+    expect(input.system).toContain('<node type="document" title="Plans &quot;v2&quot;">\nTeam $24\n</node>');
+    expect(input.messages).toEqual([{ role: "user", content: "Hi\n\nAgain" }]);
+  });
+
+  test("with nothing connected, there's no upstream block", () => {
+    expect(toModelInput(context([])).system).not.toContain("</upstream>");
+  });
+
+  test("says when nodes were left out to fit", () => {
+    expect(toModelInput(context([], 3)).system).toContain("3 of the farthest connected nodes were left out");
+  });
+});

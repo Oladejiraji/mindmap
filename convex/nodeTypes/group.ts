@@ -15,5 +15,7 @@ export const groupType: NodeTypeDef = {
   receives: false,
   // Membership lives on the members, so a group has no rows of its own.
   create: async () => {},
+  // Read through its members (lib/context), not as itself.
+  toContext: async () => null,
   purge: async () => {},
 };

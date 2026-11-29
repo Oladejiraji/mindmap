@@ -1,4 +1,5 @@
 import { v } from "convex/values";
+import { internalMutation } from "./_generated/server";
 import { requireNode, requireNodes, requireProject } from "./lib/access";
 import { userMutation, userQuery } from "./lib/functions";
 import {
@@ -70,6 +71,23 @@ export const create = userMutation({
     }
     await ctx.db.patch(args.projectId, { updatedAt: Date.now() });
     return nodeId;
+  },
+});
+
+/**
+ * Names an untitled node from the AI's suggestion, and its project too
+ * while that's untitled. Leaves either alone if the user named it meanwhile.
+ */
+export const setGeneratedTitle = internalMutation({
+  args: { nodeId: v.id("nodes"), title: v.string() },
+  handler: async (ctx, args) => {
+    const node = await ctx.db.get(args.nodeId);
+    if (!node || node.title !== UNTITLED) return null;
+    const title = normalizeTitle(args.title, "Node title");
+    await ctx.db.patch(node._id, { title });
+    const project = await ctx.db.get(node.projectId);
+    if (project?.name === UNTITLED) await ctx.db.patch(project._id, { name: title, updatedAt: Date.now() });
+    return null;
   },
 });
 

@@ -11,7 +11,7 @@ import { ReplySteps } from "./reply-steps";
 export function MessageItem({
   message,
   priorMessages,
-  parentNotes,
+  reads,
   onRetry,
   onBranch,
 }: {
@@ -19,7 +19,7 @@ export function MessageItem({
   /** How many messages came before it in its node. */
   priorMessages: number;
   /** Shows the context steps above a reply. */
-  parentNotes?: string[];
+  reads?: string[];
   /** Offers Try again if this reply failed. */
   onRetry?: () => void;
   /** Shows the actions under a finished reply. */
@@ -30,8 +30,8 @@ export function MessageItem({
     // data-message: the chat around it finds the newest one to scroll to.
     // data-role: so it can indent replies to line up with its composer.
     <div data-message data-role={message.role} className="group/msg">
-      <RenderIf condition={isReply && !!parentNotes}>
-        <ReplySteps parentNotes={parentNotes ?? []} priorMessages={priorMessages} />
+      <RenderIf condition={isReply && !!reads}>
+        <ReplySteps reads={reads ?? []} priorMessages={priorMessages} />
       </RenderIf>
       <MessageBubble message={message} />
       <RenderIf condition={message.interrupted !== undefined}>

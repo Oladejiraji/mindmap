@@ -9,6 +9,7 @@
  */
 
 import type * as auth from "../auth.js";
+import type * as chat from "../chat.js";
 import type * as crons from "../crons.js";
 import type * as documents from "../documents.js";
 import type * as edges from "../edges.js";
@@ -17,11 +18,15 @@ import type * as http from "../http.js";
 import type * as invitations from "../invitations.js";
 import type * as lib_access from "../lib/access.js";
 import type * as lib_auth from "../lib/auth.js";
+import type * as lib_chatTurns from "../lib/chatTurns.js";
+import type * as lib_context from "../lib/context.js";
 import type * as lib_document from "../lib/document.js";
 import type * as lib_functions from "../lib/functions.js";
 import type * as lib_graph from "../lib/graph.js";
+import type * as lib_llm from "../lib/llm.js";
 import type * as lib_models from "../lib/models.js";
 import type * as lib_rateLimiter from "../lib/rateLimiter.js";
+import type * as lib_replying from "../lib/replying.js";
 import type * as lib_search from "../lib/search.js";
 import type * as lib_tabs from "../lib/tabs.js";
 import type * as lib_validation from "../lib/validation.js";
@@ -49,6 +54,7 @@ import type {
 
 declare const fullApi: ApiFromModules<{
   auth: typeof auth;
+  chat: typeof chat;
   crons: typeof crons;
   documents: typeof documents;
   edges: typeof edges;
@@ -57,11 +63,15 @@ declare const fullApi: ApiFromModules<{
   invitations: typeof invitations;
   "lib/access": typeof lib_access;
   "lib/auth": typeof lib_auth;
+  "lib/chatTurns": typeof lib_chatTurns;
+  "lib/context": typeof lib_context;
   "lib/document": typeof lib_document;
   "lib/functions": typeof lib_functions;
   "lib/graph": typeof lib_graph;
+  "lib/llm": typeof lib_llm;
   "lib/models": typeof lib_models;
   "lib/rateLimiter": typeof lib_rateLimiter;
+  "lib/replying": typeof lib_replying;
   "lib/search": typeof lib_search;
   "lib/tabs": typeof lib_tabs;
   "lib/validation": typeof lib_validation;

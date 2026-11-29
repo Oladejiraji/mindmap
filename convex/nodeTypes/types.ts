@@ -1,4 +1,4 @@
-import type { MutationCtx } from "../_generated/server";
+import type { MutationCtx, QueryCtx } from "../_generated/server";
 import type { Doc } from "../_generated/dataModel";
 
 /**
@@ -11,6 +11,11 @@ export type NodeTypeDef = {
   receives: boolean;
   /** Makes the type's own rows, right after the node is inserted. */
   create: (ctx: MutationCtx, node: Doc<"nodes">) => Promise<void>;
+  /**
+   * How a node downstream reads it: its content as text, or null if it
+   * has none of its own (a group, whose members are read instead).
+   */
+  toContext: (ctx: QueryCtx, node: Doc<"nodes">) => Promise<string | null>;
   /** Removes the type's own rows and stored files, when the node is deleted for good. */
   purge: (ctx: MutationCtx, node: Doc<"nodes">) => Promise<void>;
 };

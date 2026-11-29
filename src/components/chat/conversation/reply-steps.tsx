@@ -1,14 +1,14 @@
 import { CheckIcon } from "@/components/icons/check-icon";
 
-/* What the model read before replying, the same context the backend
- * builds (convex/lib/context.ts): notes from the parent nodes, then this
- * node's earlier messages. One row per step: check, step, muted detail. */
-export function ReplySteps({ parentNotes, priorMessages }: { parentNotes: string[]; priorMessages: number }) {
+/* What the model reads before replying, the same context the backend
+ * builds (convex/lib/context.ts): the nodes connected into this one, then
+ * this node's earlier messages. One row per step: check, step, muted detail. */
+export function ReplySteps({ reads, priorMessages }: { reads: string[]; priorMessages: number }) {
   const steps: { label: string; detail: string }[] = [];
-  if (parentNotes.length > 0) {
-    const names = parentNotes.slice(-2).join(" · ");
-    const more = parentNotes.length - 2;
-    steps.push({ label: "Read parent notes", detail: more > 0 ? `${names} +${more}` : names });
+  if (reads.length > 0) {
+    const names = reads.slice(0, 2).join(" · ");
+    const more = reads.length - 2;
+    steps.push({ label: "Read connected nodes", detail: more > 0 ? `${names} +${more}` : names });
   }
   if (priorMessages > 0) {
     steps.push({

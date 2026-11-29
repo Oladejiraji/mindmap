@@ -1,8 +1,9 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useMutation } from "convex/react";
+import type { Id } from "@convex/dataModel";
 import { api } from "@convex/api";
 import { handleError } from "@/lib/handle-error";
 import { useAuthedConvexQuery } from "@/lib/use-authed-query";
@@ -14,10 +15,9 @@ import { startersFor } from "./starter-prompts";
 import { useInitialOrg } from "./initial-org";
 
 /*
- * The /new page: what you type starts a project, named after it, and
- * opens its canvas on the chat it starts with.
- * TODO(canvas-graph step 3): send the message into that chat, so the
- * reply streams in there.
+ * The /new page: what you type starts a project, named after it, and is
+ * sent into the chat it starts with. That chat opens in focus, so the
+ * reply streams in in front of you.
  */
 
 /** A project's name from what was typed: its first line, cut at a word. */
@@ -32,6 +32,10 @@ function nameFrom(text: string): string {
 export function NewProjectComposer() {
   const router = useRouter();
   const createProject = useMutation(api.projects.create);
+  const sendMessage = useMutation(api.chat.send);
+  // If the project was made but the message didn't send, the next try
+  // sends into that project rather than making another.
+  const created = useRef<{ projectId: Id<"projects">; chatId: Id<"nodes"> } | null>(null);
   // The + menu can hand over text typed into its search (?name=).
   const initial = useSearchParams().get("name") ?? "";
   // Sent: the box waits, busy, until the canvas opens.
@@ -50,9 +54,11 @@ export function NewProjectComposer() {
   // Rejecting keeps the text in the box for another try.
   const start = async (content: string) => {
     try {
-      const { projectId } = await createProject({ name: nameFrom(content) });
+      created.current ??= await createProject({ name: nameFrom(content) });
+      const { projectId, chatId } = created.current;
+      await sendMessage({ nodeId: chatId, content });
       setLeaving(true);
-      router.replace(routes.project(projectId));
+      router.replace(routes.focus(projectId, chatId));
     } catch (err) {
       handleError(err, "Failed to start chat");
       throw err;

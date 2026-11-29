@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { upstreamEdges } from "./graph";
+import { upstreamEdges, upstreamNodes } from "./graph";
 
 const edge = (from: string, to: string) => ({ _id: `${from}${to}`, from, to });
 
@@ -22,5 +22,22 @@ describe("upstreamEdges", () => {
 
   test("a node with nothing connected reads nothing", () => {
     expect(upstreamEdges([edge("a", "b")], "a")).toEqual(new Set());
+  });
+});
+
+describe("upstreamNodes", () => {
+  const node = (id: string, groupId?: string) => ({ _id: id, groupId, isGroup: false });
+  const group = (id: string) => ({ _id: id, isGroup: true });
+
+  test("nearest first, each once", () => {
+    const nodes = [node("video"), node("doc"), node("chat"), node("notes")];
+    const edges = [edge("video", "doc"), edge("doc", "chat"), edge("notes", "chat"), edge("video", "chat")];
+    expect(upstreamNodes(nodes, edges, "chat")).toEqual(["doc", "notes", "video"]);
+  });
+
+  test("a group stands for its members, and the walk stops there", () => {
+    const nodes = [group("g"), node("a", "g"), node("b", "g"), node("outside"), node("chat")];
+    const edges = [edge("g", "chat"), edge("outside", "a")];
+    expect(upstreamNodes(nodes, edges, "chat")).toEqual(["a", "b"]);
   });
 });

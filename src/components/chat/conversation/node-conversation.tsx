@@ -1,8 +1,10 @@
 "use client";
 
 import type { ReactNode } from "react";
+import { useMutation } from "convex/react";
 import type { Id } from "@convex/dataModel";
 import { api } from "@convex/api";
+import { handleError } from "@/lib/handle-error";
 import { useAuthedConvexQuery } from "@/lib/use-authed-query";
 import { markdownToPlainText } from "@/lib/markdown";
 import { RenderIf } from "@/components/shared/render-if";
@@ -14,15 +16,14 @@ import { MessageItem } from "./message-item";
  * Every chat renders messages through this, so they all show the same
  * things. The chat around it (a card, focus) owns the layout, scrolling
  * and composer.
- * TODO(canvas-graph step 3): Try again on a failed reply, and step 4:
- * the suggestion a reply made.
+ * TODO(canvas-graph step 4): the suggestion a reply made.
  */
 export function NodeConversation({
   nodeId,
   header,
   empty = null,
   loading = <ConversationSkeleton />,
-  parentNotes,
+  reads,
   onBranch,
   live = false,
 }: {
@@ -33,8 +34,8 @@ export function NodeConversation({
   empty?: ReactNode;
   /** While the messages load. */
   loading?: ReactNode;
-  /** Titles of the parent nodes with notes: shown above each reply as what it read. */
-  parentNotes?: string[];
+  /** Titles of the nodes connected into this one: shown above each reply as what it read. */
+  reads?: string[];
   /** Adds "Branch from here" (and Copy) under each finished reply. */
   onBranch?: () => void;
   /**
@@ -46,6 +47,10 @@ export function NodeConversation({
   live?: boolean;
 }) {
   const { data: messages, isLoading } = useAuthedConvexQuery(api.messages.listByNode, { nodeId });
+  const retryReply = useMutation(api.chat.retry);
+  const retry = () => {
+    retryReply({ nodeId }).catch((err) => handleError(err, "Couldn't try again"));
+  };
 
   if (isLoading) return loading;
   if (!messages?.length) return empty;
@@ -55,7 +60,9 @@ export function NodeConversation({
       key={message._id}
       message={message}
       priorMessages={i}
-      parentNotes={parentNotes}
+      reads={reads}
+      // Only the last reply can be tried again.
+      onRetry={i === messages.length - 1 ? retry : undefined}
       onBranch={onBranch}
     />
   );

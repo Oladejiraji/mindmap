@@ -1,9 +1,12 @@
 "use client";
 
+import { useMemo } from "react";
 import { api } from "@convex/api";
 import { ChatScroller } from "@/components/chat/chat-scroller";
 import { NodeConversation } from "@/components/chat/conversation";
 import { NodeComposer } from "@/components/chat/node-composer";
+import { useReplyCommands } from "@/components/chat/use-reply-commands";
+import { upstreamNodes } from "@/lib/graph";
 import { useAuthedConvexQuery } from "@/lib/use-authed-query";
 import { cn } from "@/lib/utils";
 import type { NodeViewProps } from "./views";
@@ -12,6 +15,18 @@ import type { NodeViewProps } from "./views";
 export function ChatView({ node, mode }: NodeViewProps) {
   const { data: messages, error, refetch } = useAuthedConvexQuery(api.messages.listByNode, { nodeId: node._id });
   const turnKey = messages ? (messages.findLast((m) => m.role === "user")?._id ?? "none") : undefined;
+  // What it reads, for the steps above each reply. The canvas already has
+  // both lists, so these come from the cache.
+  const { data: nodes } = useAuthedConvexQuery(api.nodes.list, { projectId: node.projectId });
+  const { data: edges } = useAuthedConvexQuery(api.edges.list, { projectId: node.projectId });
+  const reads = useMemo(() => {
+    if (!nodes || !edges) return [];
+    const titles = new Map(nodes.map((n) => [n._id, n.title]));
+    const graph = nodes.map((n) => ({ _id: n._id, groupId: n.groupId, isGroup: n.data.type === "group" }));
+    return upstreamNodes(graph, edges, node._id).map((id) => titles.get(id) ?? "");
+  }, [nodes, edges, node._id]);
+  // Stop and Try again in the palette: one chat at a time, the one in focus.
+  useReplyCommands({ nodeId: node._id, enabled: mode === "focus" });
   // Full screen reads like a page; in a card, everything sits closer to the edges.
   const column = mode === "focus" ? "mx-auto w-full max-w-175" : "w-full";
 
@@ -47,6 +62,7 @@ export function ChatView({ node, mode }: NodeViewProps) {
         >
           <NodeConversation
             nodeId={node._id}
+            reads={reads}
             live
             empty={
               <div className="flex flex-1 items-center justify-center px-4 text-center">
