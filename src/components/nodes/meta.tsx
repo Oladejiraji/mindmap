@@ -2,7 +2,7 @@ import type { ComponentType, SVGProps } from "react";
 import type { Doc } from "@convex/dataModel";
 import { DEFAULT_SIZES, type NodeSize } from "@convex-lib/nodeSizes";
 import { ChatIcon } from "@/components/icons/chat-icon";
-import { ContentIcon } from "@/components/icons/content-icon";
+import { DocumentIcon } from "@/components/icons/document-icon";
 import { GridIcon } from "@/components/icons/grid-icon";
 
 /*
@@ -26,7 +26,7 @@ export type NodeMeta = {
 
 export const NODE_META: Record<NodeType, NodeMeta> = {
   chat: { label: "Chat", icon: ChatIcon, defaultSize: DEFAULT_SIZES.chat, receives: true },
-  document: { label: "Document", icon: ContentIcon, defaultSize: DEFAULT_SIZES.document, receives: false },
+  document: { label: "Document", icon: DocumentIcon, defaultSize: DEFAULT_SIZES.document, receives: false },
   group: { label: "Group", icon: GridIcon, defaultSize: DEFAULT_SIZES.group, receives: false },
 };
 
