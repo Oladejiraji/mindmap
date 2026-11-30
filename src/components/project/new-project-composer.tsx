@@ -9,6 +9,9 @@ import { handleError } from "@/lib/handle-error";
 import { useAuthedConvexQuery } from "@/lib/use-authed-query";
 import { routes } from "@/lib/routes";
 import { ChatInput } from "@/components/chat/chat-input";
+import { useComposerAttachments } from "@/components/chat/use-composer-attachments";
+import { RefusedFilesDialog } from "@/components/shared/refused-files-dialog";
+import { FILE_ACCEPT } from "@/lib/prepare-files";
 import { LogoIcon } from "@/components/icons/sidebar-toggle";
 import { RenderIf } from "@/components/shared/render-if";
 import { startersFor } from "./starter-prompts";
@@ -16,8 +19,10 @@ import { useInitialOrg } from "./initial-org";
 
 /*
  * The /new page: what you type starts a project, named after it, and is
- * sent into the chat it starts with. It opens on the canvas with that chat
- * selected, so the reply streams into its card.
+ * sent into the chat it starts with. Files attached here wait until then,
+ * and become nodes connected into that chat before the message goes. It
+ * opens on the canvas with the chat selected, so the reply streams into
+ * its card.
  */
 
 /** A project's name from what was typed: its first line, cut at a word. */
@@ -40,6 +45,8 @@ export function NewProjectComposer() {
   const initial = useSearchParams().get("name") ?? "";
   // Sent: the box waits, busy, until the canvas opens.
   const [leaving, setLeaving] = useState(false);
+  // No chat yet: attached files wait in the box until the project exists.
+  const files = useComposerAttachments(null);
 
   // Starters follow the onboarding use cases. The layout's copy shows
   // until the live query arrives (null is a real answer: no org).
@@ -56,7 +63,9 @@ export function NewProjectComposer() {
     try {
       created.current ??= await createProject({ name: nameFrom(content) });
       const { projectId, chatId } = created.current;
-      await sendMessage({ nodeId: chatId, content });
+      const attachments = await files.commit({ projectId, chatId });
+      await sendMessage({ nodeId: chatId, content, ...(attachments.length > 0 && { attachments }) });
+      files.clear();
       setLeaving(true);
       router.replace(routes.reveal(projectId, chatId));
     } catch (err) {
@@ -89,7 +98,13 @@ export function NewProjectComposer() {
           starters={starters}
           size="large"
           placeholder="Describe a question, a problem or an idea…"
+          attachments={files.tiles}
+          attachmentsBusy={files.busy}
+          onAttach={(list) => void files.attach(list)}
+          onRemoveAttachment={files.remove}
+          accept={FILE_ACCEPT}
         />
+        <RefusedFilesDialog refused={files.refused} onClose={files.clearRefused} />
       </div>
     </div>
   );

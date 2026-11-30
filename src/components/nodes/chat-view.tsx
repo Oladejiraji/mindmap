@@ -28,7 +28,7 @@ export function ChatView({ node, mode }: NodeViewProps) {
   // Stop and Try again in the palette: one chat at a time, the one in focus.
   useReplyCommands({ nodeId: node._id, enabled: mode === "focus" });
   const composer = (
-    <NodeComposer nodeId={node._id} disabled={!!error} className={mode === "focus" ? "px-2 pt-3 pb-2" : undefined} />
+    <NodeComposer nodeId={node._id} projectId={node.projectId} disabled={!!error} className={mode === "focus" ? "px-2 pt-3 pb-2" : undefined} />
   );
   const conversation = error ? (
     <div className="flex flex-1 flex-col items-center justify-center gap-3 px-4 text-center">

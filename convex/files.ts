@@ -5,6 +5,8 @@ import { requireNode, requireProject } from "./lib/access";
 import { fileKind, fileProblem, MAX_PREVIEW_BYTES, PREVIEW_TYPES } from "./lib/files";
 import { userMutation, userQuery } from "./lib/functions";
 import { insertNode, positionValidator, sizeValidator } from "./lib/graph";
+import { attacher } from "./lib/attach";
+import { DEFAULT_SIZES } from "./lib/nodeSizes";
 import { MAX_TITLE, UNTITLED } from "./lib/validation";
 
 /*
@@ -39,16 +41,20 @@ export const addFiles = userMutation({
       v.object({
         storageId: v.id("_storage"),
         title: v.string(),
-        position: positionValidator,
+        /** Where it was dropped. Without one, it goes beside `connectTo`. */
+        position: v.optional(positionValidator),
         size: v.optional(sizeValidator),
         /** A PDF's first page, as an image. */
         previewStorageId: v.optional(v.id("_storage")),
         pageCount: v.optional(v.number()),
       }),
     ),
+    /** A chat the files were attached to in its composer: each node goes beside it and connects into it. */
+    connectTo: v.optional(v.id("nodes")),
   },
   handler: async (ctx, args): Promise<{ nodeIds: Id<"nodes">[] } | { error: string }> => {
     await requireProject(ctx, args.projectId);
+    const attach = await attacher(ctx, args.projectId, args.connectTo);
     if (args.files.length > MAX_FILES) throw new ConvexError(`You can add up to ${MAX_FILES} files at a time`);
 
     // Every file is checked before any node is made.
@@ -65,25 +71,26 @@ export const addFiles = userMutation({
     const nodeIds: Id<"nodes">[] = [];
     for (const [i, file] of args.files.entries()) {
       const { mediaType, bytes } = checked[i];
-      nodeIds.push(
-        await insertNode(ctx, {
-          projectId: args.projectId,
-          userId: ctx.userId,
-          title: file.title.trim().slice(0, MAX_TITLE) || UNTITLED,
-          position: file.position,
-          size: file.size,
-          data:
-            fileKind(mediaType) === "image"
-              ? { type: "image", storageId: file.storageId, mediaType, bytes }
-              : {
-                  type: "pdf",
-                  storageId: file.storageId,
-                  bytes,
-                  ...(file.previewStorageId && { previewStorageId: file.previewStorageId }),
-                  ...(file.pageCount !== undefined && { pageCount: Math.max(1, Math.round(file.pageCount)) }),
-                },
-        }),
-      );
+      const kind = fileKind(mediaType)!;
+      const nodeId = await insertNode(ctx, {
+        projectId: args.projectId,
+        userId: ctx.userId,
+        title: file.title.trim().slice(0, MAX_TITLE) || UNTITLED,
+        position: attach.position(file.position, file.size ?? DEFAULT_SIZES[kind]),
+        size: file.size,
+        data:
+          kind === "image"
+            ? { type: "image", storageId: file.storageId, mediaType, bytes }
+            : {
+                type: "pdf",
+                storageId: file.storageId,
+                bytes,
+                ...(file.previewStorageId && { previewStorageId: file.previewStorageId }),
+                ...(file.pageCount !== undefined && { pageCount: Math.max(1, Math.round(file.pageCount)) }),
+              },
+      });
+      await attach.connect(nodeId);
+      nodeIds.push(nodeId);
     }
     if (nodeIds.length > 0) await ctx.db.patch(args.projectId, { updatedAt: Date.now() });
     return { nodeIds };

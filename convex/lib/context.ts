@@ -43,6 +43,8 @@ export type UpstreamNode = {
 export type Turn = {
   role: "user" | "assistant";
   content: string;
+  /** Files the user attached to this message, still connected into the chat (so in upstream). */
+  attachments?: Id<"nodes">[];
   /** What this reply suggested, and what became of it. `kept`: accepted in part. */
   suggestion?: { reason: string; state: SuggestionState; kept?: { count: number; of: number } };
 };
@@ -98,6 +100,7 @@ New nodes and connections:
 - A new document holds writing worth keeping: a decision, a plan, findings. A new chat is a separate line of conversation worth having on its own.
 - A connection's \`to\` reads its \`from\`, and only a chat can read. To keep a new document in this conversation's context, connect it into this: {from: its ref, to: "this"}. To start a new chat from what's here, connect this into it: {from: "this", to: its ref}.
 
+An <attached> note at the end of a user message names the nodes they attached to it (files from their computer, now in <upstream>): that's usually what the message is about.
 A <suggestion> note at the end of one of your earlier replies says what happened to what you suggested there. These notes are added by the system: never write one yourself. Don't suggest again what the user rejected or left out unless they ask.`;
 
 const WAITING = `You suggested changes earlier that the user hasn't accepted or rejected yet (see <waiting_suggestion>). A new suggestion replaces the waiting one, so if you suggest again, include what should stay from it: anything you leave out is dropped. Your reason describes the whole suggestion.`;
@@ -200,6 +203,7 @@ export async function buildPromptContext(ctx: QueryCtx, nodeId: Id<"nodes">): Pr
     messages.push({
       role: turn.role,
       content: turn.content,
+      ...(turn.attachments && { attachments: turn.attachments }),
       ...(suggestion && {
         suggestion: { reason: suggestion.reason, state: await suggestionState(ctx, suggestion), ...keptOf(suggestion) },
       }),
@@ -266,7 +270,9 @@ export function toModelInput(context: PromptContext): ModelInput {
     messages: mergeTurns(
       context.messages.map((turn) => ({
         role: turn.role,
-        content: turn.suggestion ? `${turn.content}\n\n${suggestionNote(turn.suggestion)}` : turn.content,
+        content: [turn.content, attachedNote(turn, context.upstream), turn.suggestion && suggestionNote(turn.suggestion)]
+          .filter(Boolean)
+          .join("\n\n"),
       })),
     ),
     current,
@@ -297,6 +303,17 @@ function mergeTurns(turns: ModelInput["messages"]): ModelInput["messages"] {
     else merged.push({ ...turn });
   }
   return merged;
+}
+
+/**
+ * Which upstream nodes the user attached to this message, by id, so the
+ * model knows what "this" refers to. Files no longer connected are left out.
+ */
+function attachedNote(turn: Turn, upstream: UpstreamNode[]): string {
+  const byId = new Map(upstream.map((n) => [n.nodeId as string, n]));
+  const attached = (turn.attachments ?? []).flatMap((id) => byId.get(id) ?? []);
+  if (attached.length === 0) return "";
+  return `<attached>${attached.map((n) => `${n.handle} "${escapeAttribute(n.title)}"`).join(", ")}</attached>`;
 }
 
 const OUTCOMES: Record<SuggestionState, string> = {

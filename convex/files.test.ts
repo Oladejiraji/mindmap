@@ -102,6 +102,72 @@ describe("adding files", () => {
   });
 });
 
+describe("attaching files in a chat's composer", () => {
+  test("files and markdown become nodes left of the chat, connected into it", async () => {
+    const { alice, projectId, chatId, store } = await canvas();
+    const result = await alice.mutation(api.files.addFiles, {
+      projectId,
+      connectTo: chatId,
+      files: [
+        { storageId: await store("application/pdf"), title: "Resume" },
+        { storageId: await store("image/png"), title: "Screenshot" },
+      ],
+    });
+    if ("error" in result) throw new Error(result.error);
+    const [doc] = await alice.mutation(api.nodes.importDocuments, {
+      projectId,
+      connectTo: chatId,
+      documents: [{ title: "Job post", content: "We need a designer." }],
+    });
+    const nodes = await alice.query(api.nodes.list, { projectId });
+    const chat = nodes.find((n) => n._id === chatId)!;
+    const attached = [...result.nodeIds, doc].map((id) => nodes.find((n) => n._id === id)!);
+    // A column to the chat's left, each below the last.
+    for (const node of attached) expect(node.position.x + (node.size?.width ?? 280)).toBeLessThan(chat.position.x);
+    const ys = attached.map((n) => n.position.y);
+    expect([...ys].sort((a, b) => a - b)).toEqual(ys);
+    const edges = await alice.query(api.edges.list, { projectId });
+    expect(edges.filter((e) => e.to === chatId).map((e) => e.from).sort()).toEqual([...result.nodeIds, doc].sort());
+  });
+
+  test("a message keeps what was attached, and the chat is told", async () => {
+    const { t, alice, projectId, chatId, store } = await canvas();
+    const result = await alice.mutation(api.files.addFiles, {
+      projectId,
+      connectTo: chatId,
+      files: [{ storageId: await store("application/pdf"), title: "Resume" }],
+    });
+    if ("error" in result) throw new Error(result.error);
+    await alice.mutation(api.chat.send, { nodeId: chatId, content: "Tailor this", attachments: result.nodeIds });
+    const messages = await alice.query(api.messages.listByNode, { nodeId: chatId });
+    expect(messages[0]).toMatchObject({ content: "Tailor this", attachments: result.nodeIds });
+    const input = toModelInput((await t.run((ctx) => buildPromptContext(ctx, chatId)))!);
+    expect(input.messages[0].content).toBe('Tailor this\n\n<attached>n1 "Resume"</attached>');
+  });
+
+  test("not into someone else's chat, and not their nodes as attachments", async () => {
+    const { bob, alice, projectId, chatId, store } = await canvas();
+    const theirs = await newProject(bob, "Bob's");
+    await expect(
+      alice.mutation(api.files.addFiles, {
+        projectId,
+        connectTo: theirs.chatId,
+        files: [{ storageId: await store("image/png"), title: "x" }],
+      }),
+    ).rejects.toMatchObject(NOT_FOUND);
+    await expect(
+      alice.mutation(api.chat.send, { nodeId: chatId, content: "Hi", attachments: [theirs.chatId] }),
+    ).rejects.toMatchObject(NOT_FOUND);
+  });
+
+  test("a file needs a position or a chat to go beside", async () => {
+    const { alice, projectId, store } = await canvas();
+    await expect(
+      alice.mutation(api.files.addFiles, { projectId, files: [{ storageId: await store("image/png"), title: "x" }] }),
+    ).rejects.toThrow(/position, or a chat/);
+  });
+});
+
 describe("reading files", () => {
   test("a chat reads a connected image and PDF as the files themselves", async () => {
     const { t, alice, chatId, store, add } = await canvas();

@@ -13,6 +13,8 @@ import {
   sizeValidator,
 } from "./lib/graph";
 import { documentOf, writeDocument } from "./lib/documentRows";
+import { attacher } from "./lib/attach";
+import { DEFAULT_SIZES } from "./lib/nodeSizes";
 import { checkPosition, checkSize, MAX_TITLE, normalizeTitle, UNTITLED } from "./lib/validation";
 
 /*
@@ -87,10 +89,20 @@ const MAX_IMPORT = 20;
 export const importDocuments = userMutation({
   args: {
     projectId: v.id("projects"),
-    documents: v.array(v.object({ title: v.string(), content: v.string(), position: positionValidator })),
+    documents: v.array(
+      v.object({
+        title: v.string(),
+        content: v.string(),
+        /** Where it was dropped. Without one, it goes beside `connectTo`. */
+        position: v.optional(positionValidator),
+      }),
+    ),
+    /** A chat the files were attached to in its composer: each document goes beside it and connects into it. */
+    connectTo: v.optional(v.id("nodes")),
   },
   handler: async (ctx, args) => {
     await requireProject(ctx, args.projectId);
+    const attach = await attacher(ctx, args.projectId, args.connectTo);
     if (args.documents.length === 0) return [];
     if (args.documents.length > MAX_IMPORT) {
       throw new ConvexError(`You can drop up to ${MAX_IMPORT} files at a time`);
@@ -101,10 +113,11 @@ export const importDocuments = userMutation({
         projectId: args.projectId,
         userId: ctx.userId,
         title: title.trim().slice(0, MAX_TITLE) || UNTITLED,
-        position,
+        position: attach.position(position, DEFAULT_SIZES.document),
         data: { type: "document" },
       });
       await writeDocument(ctx, (await documentOf(ctx, nodeId))!, content);
+      await attach.connect(nodeId);
       nodeIds.push(nodeId);
     }
     await ctx.db.patch(args.projectId, { updatedAt: Date.now() });

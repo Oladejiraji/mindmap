@@ -13,7 +13,7 @@ import type { Doc, Id } from "../_generated/dataModel";
  */
 
 /** A signed-in function's ctx (userQuery, userMutation, llmMutation). */
-type AccessCtx = (QueryCtx | MutationCtx) & { userId: string };
+export type AccessCtx = (QueryCtx | MutationCtx) & { userId: string };
 
 const notFound = () => new ConvexError({ code: "NOT_FOUND", message: "Not found" });
 

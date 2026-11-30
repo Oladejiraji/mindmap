@@ -193,6 +193,8 @@ export default defineSchema({
     role: v.union(v.literal("user"), v.literal("assistant")),
     content: v.string(),
     index: v.number(),
+    /** A user message's files, attached in the composer: nodes connected into the chat, which it reads. */
+    attachments: v.optional(v.array(v.id("nodes"))),
     isStreaming: v.optional(v.boolean()),
     /** While streaming: the model has started writing a suggestion. Cleared when the reply finishes. */
     draftingSuggestion: v.optional(v.boolean()),
