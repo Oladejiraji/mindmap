@@ -8,6 +8,7 @@ import { api } from "@convex/api";
 import { Button } from "@/components/ui/button";
 import { handleError } from "@/lib/handle-error";
 import { UndoStack } from "@/lib/undo-stack";
+import { uploadToStorage } from "@/lib/upload";
 
 /*
  * Every change made on the canvas, each recorded so ⌘Z undoes it and ⇧⌘Z
@@ -98,13 +99,7 @@ export function useCanvasEdits(projectId: Id<"projects">) {
       ) => {
         if (files.length === 0) return;
         const uploading = toast.loading(files.length === 1 ? `Uploading ${files[0].title}…` : `Uploading ${files.length} files…`);
-        // Each upload gets a fresh URL: they expire an hour after they're made.
-        const upload = async (blob: Blob) => {
-          const url = await generateUploadUrl();
-          const response = await fetch(url, { method: "POST", headers: { "Content-Type": blob.type }, body: blob });
-          if (!response.ok) throw new Error("An upload failed");
-          return ((await response.json()) as { storageId: Id<"_storage"> }).storageId;
-        };
+        const upload = (blob: Blob) => uploadToStorage(() => generateUploadUrl(), blob);
         try {
           const uploaded = await Promise.all(
             files.map(async ({ file, title, position, size, preview, pageCount }) => {

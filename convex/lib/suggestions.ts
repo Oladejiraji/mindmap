@@ -5,6 +5,7 @@ import type { CanvasOp, NodeRef, UnplacedOp } from "./canvasOps";
 import type { PromptContext } from "./context";
 import { applyEdits, DocumentEditError } from "./document";
 import { DEFAULT_SIZES } from "./nodeSizes";
+import { placerBeside } from "./placement";
 import { chatTools, MAX_NEW_NODES, PROPOSE_TOOL } from "./tools";
 
 /*
@@ -92,52 +93,22 @@ export function readSuggestion(
   return { reason: reason.trim().slice(0, 300), ops };
 }
 
-/** Space between a new node and its neighbours. */
-const GAP = 48;
-
-type Box = { x: number; y: number; width: number; height: number };
-
 /**
  * Where a suggestion's new nodes go, beside the chat it came from: what
  * the chat will read (connected into it) in a column to its left, the
- * rest in a column to its right, each below the last and clear of what's
- * already on the canvas. Placed when the suggestion is saved, so the
- * preview shows exactly where accepting puts them.
+ * rest in a column to its right (lib/placement). Placed when the
+ * suggestion is saved, so the preview shows exactly where accepting puts
+ * them.
  */
 export async function placeOps(ctx: QueryCtx, chat: Doc<"nodes">, ops: UnplacedOp[]): Promise<CanvasOp[]> {
-  const nodes = await ctx.db
-    .query("nodes")
-    .withIndex("by_projectId_and_deletedAt", (q) => q.eq("projectId", chat.projectId).eq("deletedAt", undefined))
-    .take(2000);
-  const taken: Box[] = nodes.map((n) => ({ ...n.position, ...(n.size ?? DEFAULT_SIZES[n.data.type]) }));
-  const chatSize = chat.size ?? DEFAULT_SIZES[chat.data.type];
+  const place = await placerBeside(ctx, chat);
   const feedsChat = new Set(
     ops.flatMap((op) =>
       op.op === "connect" && "ref" in op.from && "node" in op.to && op.to.node === chat._id ? [op.from.ref] : [],
     ),
   );
-  const next = { left: chat.position.y, right: chat.position.y };
-
   return ops.map((op): CanvasOp => {
     if (op.op !== "create") return op;
-    const size = DEFAULT_SIZES[op.type];
-    const side = feedsChat.has(op.ref) ? "left" : "right";
-    const x = side === "left" ? chat.position.x - GAP * 2 - size.width : chat.position.x + chatSize.width + GAP * 2;
-    let y = next[side];
-    // Down past anything in the way.
-    for (let tries = 0; tries < 50; tries++) {
-      const box = { x, y, ...size };
-      const blocking = taken.find((t) => overlaps(t, box));
-      if (!blocking) break;
-      y = blocking.y + blocking.height + GAP;
-    }
-    const placed = { x, y, ...size };
-    taken.push(placed);
-    next[side] = y + size.height + GAP;
-    return { ...op, position: { x, y } };
+    return { ...op, position: place(feedsChat.has(op.ref) ? "left" : "right", DEFAULT_SIZES[op.type]) };
   });
-}
-
-function overlaps(a: Box, b: Box): boolean {
-  return a.x < b.x + b.width + GAP && b.x < a.x + a.width + GAP && a.y < b.y + b.height + GAP && b.y < a.y + a.height + GAP;
 }
