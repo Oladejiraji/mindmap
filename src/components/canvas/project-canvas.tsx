@@ -261,7 +261,14 @@ function Canvas({ projectId }: { projectId: Id<"projects"> }) {
       }
       if (media.length) {
         void edits.addFiles(
-          media.map((m, i) => ({ file: m.file, title: m.title, size: m.size, position: positions[documents.length + i] })),
+          media.map((m, i) => ({
+            file: m.file,
+            title: m.title,
+            size: m.size,
+            preview: m.preview,
+            pageCount: m.pageCount,
+            position: positions[documents.length + i],
+          })),
         );
       }
     },

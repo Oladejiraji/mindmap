@@ -93,20 +93,36 @@ export function useCanvasEdits(projectId: Id<"projects">) {
        * Uploads images and PDFs straight to storage, then makes a node for
        * each; one undo step for them all. A toast shows while they upload.
        */
-      addFiles: async (files: { file: File; title: string; position: Position; size?: Size }[]) => {
+      addFiles: async (
+        files: { file: File; title: string; position: Position; size?: Size; preview?: Blob; pageCount?: number }[],
+      ) => {
         if (files.length === 0) return;
         const uploading = toast.loading(files.length === 1 ? `Uploading ${files[0].title}…` : `Uploading ${files.length} files…`);
+        // Each upload gets a fresh URL: they expire an hour after they're made.
+        const upload = async (blob: Blob) => {
+          const url = await generateUploadUrl();
+          const response = await fetch(url, { method: "POST", headers: { "Content-Type": blob.type }, body: blob });
+          if (!response.ok) throw new Error("An upload failed");
+          return ((await response.json()) as { storageId: Id<"_storage"> }).storageId;
+        };
         try {
           const uploaded = await Promise.all(
-            files.map(async ({ file, title, position, size }) => {
-              const url = await generateUploadUrl();
-              const response = await fetch(url, { method: "POST", headers: { "Content-Type": file.type }, body: file });
-              if (!response.ok) throw new Error(`Couldn't upload ${file.name}`);
-              const { storageId } = (await response.json()) as { storageId: Id<"_storage"> };
-              return { storageId, title, position, ...(size && { size }) };
+            files.map(async ({ file, title, position, size, preview, pageCount }) => {
+              const [storageId, previewStorageId] = await Promise.all([upload(file), preview && upload(preview)]);
+              return {
+                storageId,
+                title,
+                position,
+                ...(size && { size }),
+                ...(previewStorageId && { previewStorageId }),
+                ...(pageCount !== undefined && { pageCount }),
+              };
             }),
           );
-          const nodeIds = await addFileNodes({ projectId, files: uploaded });
+          const result = await addFileNodes({ projectId, files: uploaded });
+          // Refused: the backend has already deleted the uploads.
+          if ("error" in result) throw new Error(result.error);
+          const { nodeIds } = result;
           stack.push({
             label: "add those files",
             undo: () => removeNodes({ nodeIds }),

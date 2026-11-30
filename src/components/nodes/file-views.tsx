@@ -9,8 +9,8 @@ import type { NodeViewProps } from "./views";
 /*
  * Image and PDF nodes. The file is in Convex storage and loads from its
  * URL (files.url). In its card, an image fills the card and a PDF shows
- * what it is; full screen, the image is shown whole and the PDF in the
- * browser's own viewer.
+ * its first page (an image made when it was added); full screen, the
+ * image is shown whole and the PDF in the browser's own viewer.
  */
 
 /** The file's URL, while it loads, and once it's there. */
@@ -38,17 +38,48 @@ export function ImageView({ node, mode }: NodeViewProps) {
 }
 
 export function PdfView({ node, mode }: NodeViewProps) {
-  const url = useFileUrl(node);
-  const bytes = node.data.type === "pdf" ? node.data.bytes : 0;
+  if (mode === "focus") return <PdfFile node={node} />;
+  return <PdfCard node={node} />;
+}
 
-  if (mode === "focus") {
-    if (!url) return <Skeleton className="m-6 h-[calc(100%-3rem)] rounded-lg bg-component-hover" />;
-    return <iframe src={url} title={node.title} className="size-full border-0" />;
+/** Full screen: the PDF in the browser's own viewer. */
+function PdfFile({ node }: Pick<NodeViewProps, "node">) {
+  const url = useFileUrl(node);
+  if (!url) return <Skeleton className="m-6 h-[calc(100%-3rem)] rounded-lg bg-component-hover" />;
+  return <iframe src={url} title={node.title} className="size-full border-0" />;
+}
+
+/**
+ * In its card: the first page, with how many pages it has. A PDF added
+ * before previews existed, or one pdf.js couldn't read, shows an icon
+ * and its size instead.
+ */
+function PdfCard({ node }: Pick<NodeViewProps, "node">) {
+  const data = node.data.type === "pdf" ? node.data : null;
+  const hasPreview = !!data?.previewStorageId;
+  const { data: previewUrl } = useAuthedConvexQuery(api.files.previewUrl, hasPreview ? { nodeId: node._id } : "skip");
+  const pages = data?.pageCount;
+  const facts = pages ? `${pages} ${pages === 1 ? "page" : "pages"}` : `PDF · ${formatBytes(data?.bytes ?? 0)}`;
+
+  if (!hasPreview) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-2 rounded-lg bg-background-2 text-fg-secondary">
+        <FileText className="size-8 text-fg-tertiary" strokeWidth={1.5} />
+        <span className="text-caption-lg text-fg-tertiary">{facts}</span>
+      </div>
+    );
   }
   return (
-    <div className="flex h-full flex-col items-center justify-center gap-2 rounded-lg bg-background-2 text-fg-secondary">
-      <FileText className="size-8 text-fg-tertiary" strokeWidth={1.5} />
-      <span className="text-caption-lg text-fg-tertiary">PDF · {formatBytes(bytes)}</span>
+    <div className="relative h-full overflow-hidden rounded-lg bg-white shadow-border">
+      {previewUrl ? (
+        // eslint-disable-next-line @next/next/no-img-element -- a stored file; next/image needs known hosts and sizes
+        <img src={previewUrl} alt={`First page of ${node.title}`} draggable={false} className="size-full object-cover object-top" />
+      ) : (
+        <Skeleton className="size-full bg-component-hover" />
+      )}
+      <span className="absolute bottom-2 left-2 rounded-md bg-foreground/70 px-1.5 py-0.5 text-caption-base font-medium text-background">
+        {facts}
+      </span>
     </div>
   );
 }

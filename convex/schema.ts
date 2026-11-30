@@ -143,6 +143,9 @@ export default defineSchema({
     .index("by_projectId_and_deletedAt", ["projectId", "deletedAt"])
     .index("by_groupId_and_deletedAt", ["groupId", "deletedAt"])
     .index("by_deletedAt", ["deletedAt"])
+    // Which node a stored file belongs to, for sweeping files no node uses (purge.ts).
+    .index("by_data_storageId", ["data.storageId"])
+    .index("by_data_previewStorageId", ["data.previewStorageId"])
     .searchIndex("search_title", { searchField: "title", filterFields: ["userId"] }),
 
   /** A connection: `to` reads `from`. Only types that receive can be `to` (nodeTypes/). */

@@ -2,12 +2,13 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { buildPromptContext, toModelInput } from "./lib/context";
-import { KEEP_DELETED_MS } from "./purge";
+import { KEEP_DELETED_MS, KEEP_UNUSED_FILE_MS } from "./purge";
 import { newProject, NOT_FOUND, setup } from "./test.helpers";
 
 /*
  * Images and PDFs: a stored file becomes a node by its type, a chat reads
- * it as the file itself, and purging the node removes the file.
+ * it as the file itself, a refused batch leaves no files behind, and
+ * files no node uses are swept.
  */
 
 beforeEach(() => vi.useFakeTimers());
@@ -18,39 +19,75 @@ async function canvas() {
   const { projectId, chatId } = await newProject(users.alice, "Moodboard");
   const store = (type: string, bytes = 10) =>
     users.t.run((ctx) => ctx.storage.store(new Blob([new Uint8Array(bytes)], { type })));
-  const add = (storageId: Id<"_storage">, title: string) =>
-    users.alice.mutation(api.files.addFiles, { projectId, files: [{ storageId, title, position: { x: 0, y: 0 } }] });
-  return { ...users, projectId, chatId, store, add };
+  const exists = (storageId: Id<"_storage">) => users.t.run(async (ctx) => (await ctx.db.system.get("_storage", storageId)) !== null);
+  const add = async (storageId: Id<"_storage">, title: string) => {
+    const result = await users.alice.mutation(api.files.addFiles, {
+      projectId,
+      files: [{ storageId, title, position: { x: 0, y: 0 } }],
+    });
+    if ("error" in result) throw new Error(result.error);
+    return result.nodeIds;
+  };
+  return { ...users, projectId, chatId, store, exists, add };
 }
 
 describe("adding files", () => {
-  test("an image and a PDF become nodes by their stored type", async () => {
+  test("an image and a PDF become nodes by their stored type, a PDF with its preview and page count", async () => {
     const { alice, projectId, store } = await canvas();
     const image = await store("image/png", 2048);
     const pdf = await store("application/pdf");
-    const ids = await alice.mutation(api.files.addFiles, {
+    const preview = await store("image/webp");
+    const result = await alice.mutation(api.files.addFiles, {
       projectId,
       files: [
         { storageId: image, title: "Mockup", position: { x: 0, y: 0 }, size: { width: 320, height: 240 } },
-        { storageId: pdf, title: "Brief", position: { x: 400, y: 0 } },
+        { storageId: pdf, title: "Brief", position: { x: 400, y: 0 }, previewStorageId: preview, pageCount: 12 },
       ],
     });
+    if ("error" in result) throw new Error(result.error);
     const nodes = await alice.query(api.nodes.list, { projectId });
-    const made = ids.map((id) => nodes.find((n) => n._id === id)!);
+    const made = result.nodeIds.map((id) => nodes.find((n) => n._id === id)!);
     expect(made.map((n) => [n.title, n.data])).toEqual([
       ["Mockup", { type: "image", storageId: image, mediaType: "image/png", bytes: 2048 }],
-      ["Brief", { type: "pdf", storageId: pdf, bytes: 10 }],
+      ["Brief", { type: "pdf", storageId: pdf, bytes: 10, previewStorageId: preview, pageCount: 12 }],
     ]);
     expect(made[0].size).toEqual({ width: 320, height: 240 });
-    expect(await alice.query(api.files.url, { nodeId: ids[0] })).toEqual(expect.any(String));
+    expect(await alice.query(api.files.url, { nodeId: result.nodeIds[0] })).toEqual(expect.any(String));
+    expect(await alice.query(api.files.previewUrl, { nodeId: result.nodeIds[1] })).toEqual(expect.any(String));
   });
 
-  test("refuses other files, and files that are too big, adding nothing", async () => {
-    const { alice, projectId, store, add } = await canvas();
-    await expect(add(await store("text/plain"), "Notes")).rejects.toThrow(/Only images/);
-    await expect(add(await store("image/png", 5 * 1024 * 1024 + 1), "Huge")).rejects.toThrow(/up to 5MB/);
-    const nodes = await alice.query(api.nodes.list, { projectId });
-    expect(nodes.map((n) => n.data.type)).toEqual(["chat"]);
+  test("a refused file adds nothing and deletes the whole batch", async () => {
+    const { alice, projectId, store, exists } = await canvas();
+    const fine = await store("image/png");
+    const notes = await store("text/plain");
+    const result = await alice.mutation(api.files.addFiles, {
+      projectId,
+      files: [
+        { storageId: fine, title: "Fine", position: { x: 0, y: 0 } },
+        { storageId: notes, title: "Notes", position: { x: 400, y: 0 } },
+      ],
+    });
+    expect(result).toEqual({ error: "Notes: Only images (PNG, JPEG, GIF, WebP) and PDFs can be added" });
+    expect(await alice.query(api.nodes.list, { projectId })).toHaveLength(1);
+    expect([await exists(fine), await exists(notes)]).toEqual([false, false]);
+  });
+
+  test("refuses files that are too big, and bad previews", async () => {
+    const { alice, projectId, store, exists } = await canvas();
+    const huge = await alice.mutation(api.files.addFiles, {
+      projectId,
+      files: [{ storageId: await store("image/png", 5 * 1024 * 1024 + 1), title: "Huge", position: { x: 0, y: 0 } }],
+    });
+    expect(huge).toEqual({ error: "Huge: Images can be up to 5MB" });
+
+    const pdf = await store("application/pdf");
+    const notImage = await store("application/pdf");
+    const badPreview = await alice.mutation(api.files.addFiles, {
+      projectId,
+      files: [{ storageId: pdf, title: "Brief", position: { x: 0, y: 0 }, previewStorageId: notImage }],
+    });
+    expect(badPreview).toEqual({ error: "Brief: its preview isn't an image" });
+    expect([await exists(pdf), await exists(notImage)]).toEqual([false, false]);
   });
 
   test("not into someone else's project, and not their files", async () => {
@@ -61,6 +98,7 @@ describe("adding files", () => {
     ).rejects.toMatchObject(NOT_FOUND);
     const [nodeId] = await add(storageId, "Mine");
     await expect(bob.query(api.files.url, { nodeId })).rejects.toMatchObject(NOT_FOUND);
+    await expect(bob.query(api.files.previewUrl, { nodeId })).rejects.toMatchObject(NOT_FOUND);
   });
 });
 
@@ -84,17 +122,35 @@ describe("reading files", () => {
   });
 });
 
-describe("purging files", () => {
-  test("removing an image node for good removes its file", async () => {
-    const { t, alice, store, add } = await canvas();
-    const storageId = await store("image/png");
-    const [nodeId] = await add(storageId, "Mockup");
-    await alice.mutation(api.nodes.remove, { nodeIds: [nodeId] });
+describe("removing files", () => {
+  test("purging a PDF node removes its file and its preview", async () => {
+    const { t, alice, projectId, store, exists } = await canvas();
+    const pdf = await store("application/pdf");
+    const preview = await store("image/png");
+    const result = await alice.mutation(api.files.addFiles, {
+      projectId,
+      files: [{ storageId: pdf, title: "Brief", position: { x: 0, y: 0 }, previewStorageId: preview }],
+    });
+    if ("error" in result) throw new Error(result.error);
+    await alice.mutation(api.nodes.remove, { nodeIds: result.nodeIds });
     // Still there while it can be restored.
-    expect(await t.run((ctx) => ctx.storage.getUrl(storageId))).not.toBeNull();
+    expect(await exists(pdf)).toBe(true);
     vi.advanceTimersByTime(KEEP_DELETED_MS + 1000);
     await t.mutation(internal.purge.deleted, {});
     await t.finishAllScheduledFunctions(vi.runAllTimers);
-    expect(await t.run((ctx) => ctx.storage.getUrl(storageId))).toBeNull();
+    expect([await exists(pdf), await exists(preview)]).toEqual([false, false]);
+  });
+
+  test("the sweep deletes old files no node uses, and keeps the rest", async () => {
+    const { t, store, exists, add } = await canvas();
+    const used = await store("image/png");
+    await add(used, "Kept");
+    const unused = await store("image/png");
+    vi.advanceTimersByTime(KEEP_UNUSED_FILE_MS + 1000);
+    // Too new to sweep: its node may still be on its way.
+    const recent = await store("image/png");
+    await t.mutation(internal.purge.orphanFiles, {});
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect([await exists(used), await exists(unused), await exists(recent)]).toEqual([true, false, true]);
   });
 });

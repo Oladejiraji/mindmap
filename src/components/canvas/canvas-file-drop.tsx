@@ -2,9 +2,9 @@
 
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import { FileUp } from "lucide-react";
-import type { FileKind } from "@convex-lib/files";
-import { IMAGE_TYPES, PDF_TYPE } from "@convex-lib/files";
+import { bytesMatch, IMAGE_TYPES, PDF_TYPE, type FileKind } from "@convex-lib/files";
 import { imageCardSize, MAX_DROPPED, sortDropped, titleFromFileName } from "@/lib/dropped-files";
+import { renderPdfPreview } from "@/lib/pdf-preview";
 import { showError } from "@/lib/toast";
 import {
   AlertDialog,
@@ -20,7 +20,18 @@ import { RenderIf } from "@/components/shared/render-if";
 type Point = { x: number; y: number };
 type Size = { width: number; height: number };
 export type DroppedDocument = { title: string; content: string };
-export type DroppedMedia = { file: File; kind: FileKind; title: string; size?: Size };
+export type DroppedMedia = {
+  file: File;
+  kind: FileKind;
+  title: string;
+  size?: Size;
+  /** A PDF's first page, as an image, and its page count. */
+  preview?: Blob;
+  pageCount?: number;
+};
+
+/** A PDF card's width; it's as tall as its first page needs, within limits. */
+const PDF_CARD_WIDTH = 280;
 
 /** What the file picker accepts. */
 const ACCEPT = [".md", ".markdown", "text/markdown", ...IMAGE_TYPES, PDF_TYPE].join(",");
@@ -51,7 +62,16 @@ export function useCanvasFileDrop({
   const pickAt = useRef<Point | null>(null);
 
   const take = async (list: File[], at: Point) => {
-    const { markdown, media, refused: rejected } = sortDropped(list);
+    const sorted = sortDropped(list);
+    const { markdown } = sorted;
+    // A file whose first bytes aren't what its type says (a renamed HEIC, say) is refused here:
+    // the server trusts the type the browser gives.
+    const genuine = await Promise.all(sorted.media.map(({ file }) => startsRight(file)));
+    const media = sorted.media.filter((_, i) => genuine[i]);
+    const rejected = [
+      ...sorted.refused,
+      ...sorted.media.filter((_, i) => !genuine[i]).map(({ file }) => ({ name: file.name, reason: "Its contents don't match its file type" })),
+    ];
     if (rejected.length) setRefused(rejected);
     const count = markdown.length + media.length;
     if (count === 0) return;
@@ -59,9 +79,9 @@ export function useCanvasFileDrop({
     const keptMarkdown = markdown.slice(0, MAX_DROPPED);
     const keptMedia = media.slice(0, Math.max(0, MAX_DROPPED - keptMarkdown.length));
     try {
-      const [texts, sizes] = await Promise.all([
+      const [texts, extras] = await Promise.all([
         Promise.all(keptMarkdown.map((f) => f.text())),
-        Promise.all(keptMedia.map(({ file, kind }) => (kind === "image" ? imageSize(file) : undefined))),
+        Promise.all(keptMedia.map(({ file, kind }) => (kind === "image" ? imageExtras(file) : pdfExtras(file)))),
       ]);
       onFiles(
         {
@@ -70,7 +90,7 @@ export function useCanvasFileDrop({
             file,
             kind,
             title: titleFromFileName(file.name) || (kind === "image" ? "Pasted image" : "Untitled"),
-            ...(sizes[i] && { size: sizes[i] }),
+            ...extras[i],
           })),
         },
         at,
@@ -176,16 +196,32 @@ export function useCanvasFileDrop({
   return { handlers, pick, elements };
 }
 
-/** An image's card size, from its pixels; undefined if it can't be read (the type's default is used). */
-async function imageSize(file: File): Promise<Size | undefined> {
+/** An image's card size, from its pixels; nothing if it can't be read (the type's default is used). */
+async function imageExtras(file: File): Promise<Pick<DroppedMedia, "size">> {
   try {
     const bitmap = await createImageBitmap(file);
     const size = imageCardSize({ width: bitmap.width, height: bitmap.height });
     bitmap.close();
-    return size;
+    return { size };
   } catch {
-    return undefined;
+    return {};
   }
+}
+
+/** A PDF's first page and page count, and a card sized to the page; nothing if it can't be read (an icon card). */
+async function pdfExtras(file: File): Promise<Pick<DroppedMedia, "size" | "preview" | "pageCount">> {
+  const preview = await renderPdfPreview(file);
+  if (!preview) return {};
+  return {
+    preview: preview.image,
+    pageCount: preview.pageCount,
+    size: imageCardSize({ width: preview.width, height: preview.height }, PDF_CARD_WIDTH),
+  };
+}
+
+/** Whether the file's first bytes are what its type says. */
+async function startsRight(file: File): Promise<boolean> {
+  return bytesMatch(file.type, new Uint8Array(await file.slice(0, 16).arrayBuffer()));
 }
 
 function isTyping(target: EventTarget | null): boolean {
