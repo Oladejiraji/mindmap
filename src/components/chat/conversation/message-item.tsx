@@ -5,10 +5,11 @@ import { RenderIf } from "@/components/shared/render-if";
 import { MessageBubble } from "../message-bubble";
 import { SuggestionCard, SuggestionPlaceholder, type Suggestion } from "../suggestion-card";
 import { MessageActions } from "./message-actions";
+import { MessageAttachments } from "./message-attachments";
 import { ReplyInterrupted } from "./reply-interrupted";
 import { ReplySteps } from "./reply-steps";
 
-/** One message, with what came with it: context steps, a suggestion, Try again, actions. */
+/** One message, with what came with it: attached files, context steps, a suggestion, Try again, actions. */
 export function MessageItem({
   message,
   suggestion,
@@ -44,6 +45,9 @@ export function MessageItem({
       </RenderIf>
       {/* With the steps line above, it says "Thinking…", so the bubble doesn't too. */}
       <MessageBubble message={message} thinking={!(isReply && reads)} />
+      <RenderIf condition={!isReply && !!message.attachments?.length}>
+        <MessageAttachments message={message} />
+      </RenderIf>
       {suggestion && <SuggestionCard suggestion={suggestion} />}
       <RenderIf condition={!suggestion && !!message.isStreaming && !!message.draftingSuggestion}>
         <SuggestionPlaceholder draft={message.draftSuggestion} />

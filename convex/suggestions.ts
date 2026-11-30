@@ -1,7 +1,7 @@
 import { ConvexError, v } from "convex/values";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import { requireNode, requireProject } from "./lib/access";
+import { findNode, requireNode, requireProject } from "./lib/access";
 import { keptOps, suggestionState, type CanvasOp, type NodeRef, type SuggestionState } from "./lib/canvasOps";
 import { applyEdits, describeEdits, DocumentEditError, previewEdits, type DocumentChange, type PreviewBlock } from "./lib/document";
 import { documentOf, writeDocument } from "./lib/documentRows";
@@ -38,7 +38,8 @@ const MAX_SUGGESTIONS = 500;
 export const listByNode = userQuery({
   args: { nodeId: v.id("nodes") },
   handler: async (ctx, args): Promise<SuggestionView[]> => {
-    const { node } = await requireNode(ctx, args.nodeId);
+    const node = await findNode(ctx, args.nodeId);
+    if (!node) return [];
     const suggestions = (
       await ctx.db
         .query("suggestions")

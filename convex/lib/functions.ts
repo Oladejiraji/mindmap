@@ -1,9 +1,10 @@
 import {
+  customAction,
   customCtx,
   customMutation,
   customQuery,
 } from "convex-helpers/server/customFunctions";
-import { mutation, query } from "../_generated/server";
+import { action, mutation, query } from "../_generated/server";
 import { requireUserId } from "./auth";
 import { enforceLimit } from "./rateLimiter";
 
@@ -54,6 +55,22 @@ export const userQuery = customQuery(
  */
 export const userMutation = customMutation(
   mutation,
+  customCtx(async (ctx) => {
+    const userId = await requireUserId(ctx);
+    await enforceLimit(ctx, "standardWrite", userId);
+    return { userId };
+  }),
+);
+
+/**
+ * Public action for signed-in users, for work that reaches outside Convex
+ * (fetching a linked doc). Rate-limited like userMutation.
+ *
+ * Exposes `ctx.userId: string`. Actions have no `ctx.db`: check access in
+ * an internal query or mutation, passing it `ctx.userId`.
+ */
+export const userAction = customAction(
+  action,
   customCtx(async (ctx) => {
     const userId = await requireUserId(ctx);
     await enforceLimit(ctx, "standardWrite", userId);

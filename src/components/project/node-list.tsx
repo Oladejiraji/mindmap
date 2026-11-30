@@ -18,9 +18,14 @@ export function NodeList({ projectId }: { projectId: Id<"projects"> }) {
 
   const rows = useMemo(() => {
     if (!nodes) return [];
-    const byTitle = (a: Doc<"nodes">, b: Doc<"nodes">) => a.title.localeCompare(b.title);
-    const groups = new Set(nodes.filter((n) => n.data.type === "group").map((n) => n._id));
-    const top = nodes.filter((n) => !n.groupId || !groups.has(n.groupId)).sort(byTitle);
+    const byTitle = (a: Doc<"nodes">, b: Doc<"nodes">) =>
+      a.title.localeCompare(b.title);
+    const groups = new Set(
+      nodes.filter((n) => n.data.type === "group").map((n) => n._id),
+    );
+    const top = nodes
+      .filter((n) => !n.groupId || !groups.has(n.groupId))
+      .sort(byTitle);
     return top.flatMap((node) => [
       { node, depth: 0 },
       ...nodes
@@ -30,7 +35,12 @@ export function NodeList({ projectId }: { projectId: Id<"projects"> }) {
     ]);
   }, [nodes]);
 
-  if (rows.length === 0) return <p className="px-2 py-1 text-body-sm text-fg-tertiary">Nothing on the canvas yet.</p>;
+  if (rows.length === 0)
+    return (
+      <p className="px-2 py-1 text-body-sm text-fg-tertiary">
+        Nothing on the canvas yet.
+      </p>
+    );
 
   return (
     <div className="flex flex-col gap-0.5">
@@ -45,7 +55,7 @@ export function NodeList({ projectId }: { projectId: Id<"projects"> }) {
               "corner-squircle flex h-8 items-center gap-2 rounded-2xl pr-2 text-body-sm font-semimedium transition-colors",
               focusId === node._id
                 ? navRowActiveOnCard
-                : "text-sidebar-foreground/[0.28] hover:bg-transparent-hover hover:text-sidebar-accent-foreground",
+                : "hover:bg-transparent-hover text-sidebar-accent-foreground/90",
             )}
             style={{ paddingLeft: depth * 16 + 8 }}
           >

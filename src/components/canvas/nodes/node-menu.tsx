@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Menu } from "@base-ui/react/menu";
-import { Copy, Download, Ellipsis, Maximize2, Trash2 } from "lucide-react";
+import { Copy, Download, Ellipsis, ExternalLink, Maximize2, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const item =
@@ -11,12 +11,15 @@ const item =
 /** A card's … menu. */
 export function NodeMenu({
   onFocus,
+  opensAtLabel,
   onCopy,
   onDownload,
   onDelete,
 }: {
-  /** Shows the node full screen. */
+  /** Shows the node full screen, or opens it where it lives. */
   onFocus?: () => void;
+  /** Set when it opens elsewhere: the item's label ("Open in Google Docs"). */
+  opensAtLabel?: string;
   /** Copies it as markdown. */
   onCopy?: () => void;
   /** Downloads it as a markdown file. */
@@ -43,8 +46,8 @@ export function NodeMenu({
           >
             {onFocus && (
               <Menu.Item className={item} onClick={onFocus}>
-                <Maximize2 className="size-3" />
-                Focus
+                {opensAtLabel ? <ExternalLink className="size-3" /> : <Maximize2 className="size-3" />}
+                {opensAtLabel ?? "Focus"}
               </Menu.Item>
             )}
             {onCopy && (

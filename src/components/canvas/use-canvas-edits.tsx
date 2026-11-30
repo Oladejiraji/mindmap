@@ -1,13 +1,14 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { useMutation } from "convex/react";
+import { useAction, useMutation } from "convex/react";
 import { toast } from "sonner";
 import type { Id } from "@convex/dataModel";
 import { api } from "@convex/api";
 import { Button } from "@/components/ui/button";
 import { handleError } from "@/lib/handle-error";
 import { UndoStack } from "@/lib/undo-stack";
+import { uploadToStorage } from "@/lib/upload";
 
 /*
  * Every change made on the canvas, each recorded so ⌘Z undoes it and ⇧⌘Z
@@ -28,6 +29,9 @@ export function useCanvasEdits(projectId: Id<"projects">) {
   const [stack] = useState(() => new UndoStack());
   const createNode = useMutation(api.nodes.create);
   const importNodes = useMutation(api.nodes.importDocuments);
+  const generateUploadUrl = useMutation(api.files.generateUploadUrl);
+  const addFileNodes = useMutation(api.files.addFiles);
+  const addLinked = useAction(api.linkedDocs.add);
   const moveNodes = useMutation(api.nodes.move);
   const resizeNode = useMutation(api.nodes.resize);
   const removeNodes = useMutation(api.nodes.remove);
@@ -85,6 +89,67 @@ export function useCanvasEdits(projectId: Id<"projects">) {
           redo: () => restoreNodes({ nodeIds }),
         });
         return nodeIds;
+      },
+
+      /**
+       * Uploads images and PDFs straight to storage, then makes a node for
+       * each; one undo step for them all. A toast shows while they upload.
+       */
+      addFiles: async (
+        files: { file: File; title: string; position: Position; size?: Size; preview?: Blob; pageCount?: number }[],
+      ) => {
+        if (files.length === 0) return;
+        const uploading = toast.loading(files.length === 1 ? `Uploading ${files[0].title}…` : `Uploading ${files.length} files…`);
+        const upload = (blob: Blob) => uploadToStorage(() => generateUploadUrl(), blob);
+        try {
+          const uploaded = await Promise.all(
+            files.map(async ({ file, title, position, size, preview, pageCount }) => {
+              const [storageId, previewStorageId] = await Promise.all([upload(file), preview && upload(preview)]);
+              return {
+                storageId,
+                title,
+                position,
+                ...(size && { size }),
+                ...(previewStorageId && { previewStorageId }),
+                ...(pageCount !== undefined && { pageCount }),
+              };
+            }),
+          );
+          const result = await addFileNodes({ projectId, files: uploaded });
+          // Refused: the backend has already deleted the uploads.
+          if ("error" in result) throw new Error(result.error);
+          const { nodeIds } = result;
+          stack.push({
+            label: "add those files",
+            undo: () => removeNodes({ nodeIds }),
+            redo: () => restoreNodes({ nodeIds }),
+          });
+          return nodeIds;
+        } catch (err) {
+          handleError(err, "Couldn't add those files");
+          return undefined;
+        } finally {
+          toast.dismiss(uploading);
+        }
+      },
+
+      /** Adds a linked doc from a pasted link (a Google Doc…), once it's been read. A toast shows meanwhile. */
+      addLinkedDoc: async (url: string, position: Position) => {
+        const reading = toast.loading("Reading the doc…");
+        try {
+          const { nodeId } = await addLinked({ projectId, url, position });
+          stack.push({
+            label: "add that doc",
+            undo: () => removeNodes({ nodeIds: [nodeId] }),
+            redo: () => restoreNodes({ nodeIds: [nodeId] }),
+          });
+          return nodeId;
+        } catch (err) {
+          handleError(err, "Couldn't add that doc");
+          return undefined;
+        } finally {
+          toast.dismiss(reading);
+        }
       },
 
       /** Deletes nodes (a group with its members) and connections, with a Restore toast. */
@@ -213,6 +278,9 @@ export function useCanvasEdits(projectId: Id<"projects">) {
     projectId,
     createNode,
     importNodes,
+    generateUploadUrl,
+    addFileNodes,
+    addLinked,
     moveNodes,
     resizeNode,
     removeNodes,

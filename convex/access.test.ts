@@ -92,10 +92,12 @@ describe("access", () => {
     expect(await bob.query(api.tabs.list, {})).toEqual([]);
   });
 
-  test("a deleted node can't be read or changed, only restored", async () => {
-    const { alice, docId } = await alicesProject();
+  test("a deleted node reads as empty and can't be changed, only restored", async () => {
+    const { alice, bob, docId } = await alicesProject();
     await alice.mutation(api.nodes.remove, { nodeIds: [docId] });
-    await expect(alice.query(api.documents.get, { nodeId: docId })).rejects.toMatchObject(NOT_FOUND);
+    // Empty, not an error: its open view reruns this once before it unsubscribes.
+    expect(await alice.query(api.documents.get, { nodeId: docId })).toBeNull();
+    await expect(bob.query(api.documents.get, { nodeId: docId })).rejects.toMatchObject(NOT_FOUND);
     await expect(alice.mutation(api.nodes.rename, { nodeId: docId, title: "Back" })).rejects.toMatchObject(NOT_FOUND);
     await alice.mutation(api.nodes.restore, { nodeIds: [docId] });
     expect(await alice.query(api.documents.get, { nodeId: docId })).toMatchObject({ content: "Alice's secret" });

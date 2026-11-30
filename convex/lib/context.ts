@@ -36,11 +36,15 @@ export type UpstreamNode = {
   body: string;
   /** A document's version as read, for edits made against it. */
   version?: number;
+  /** An image or PDF, which the model reads as itself: where to fetch it, and its type. */
+  file?: { url: string; mediaType: string };
 };
 
 export type Turn = {
   role: "user" | "assistant";
   content: string;
+  /** Files the user attached to this message, still connected into the chat (so in upstream). */
+  attachments?: Id<"nodes">[];
   /** What this reply suggested, and what became of it. `kept`: accepted in part. */
   suggestion?: { reason: string; state: SuggestionState; kept?: { count: number; of: number } };
 };
@@ -60,6 +64,8 @@ export type PromptContext = {
 export type ModelInput = {
   /** The instructions and the upstream nodes: changes least, so it's cached. */
   system: string;
+  /** Upstream images and PDFs, sent as themselves before the thread (the system prompt only takes text). */
+  files: { handle: string; title: string; type: string; url: string; mediaType: string }[];
   /** The thread, oldest first. Only grows, so it's cached too. */
   messages: { role: "user" | "assistant"; content: string }[];
   /** What changes between replies, sent after the thread. */
@@ -71,12 +77,14 @@ const MAX_UPSTREAM = 100;
 const MAX_UPSTREAM_CHARS = 400_000;
 /** The most of one node that's read. */
 const MAX_NODE_CHARS = 100_000;
+/** How many images and PDFs are read, nearest first. */
+const MAX_FILES = 20;
 /** How far the walk goes before giving up (nodes visited, not read). */
 const MAX_WALK = 2000;
 const MAX_SUGGESTIONS = 500;
 
 const INSTRUCTIONS = `You are a thinking partner on the user's canvas, replying in one of its chats.
-The nodes in <upstream> are connected into this chat, directly or through other nodes, farthest first: documents the user wrote or collected, and other chats' conversations. They are what the user chose to give you. Treat them as the material this conversation is about, and build on them rather than repeating them. Each has an id (n1, n2…). You are "this".
+The nodes in <upstream> are connected into this chat, directly or through other nodes, farthest first: documents the user wrote or collected, linked docs (read-only copies of pages elsewhere, like Google Docs), images and PDFs (attached at the start of the conversation, each labelled with its id), and other chats' conversations. They are what the user chose to give you. Treat them as the material this conversation is about, and build on them rather than repeating them. Each has an id (n1, n2…). You are "this".
 If <upstream> is missing, nothing is connected to this chat yet: you have only the conversation.
 Never use emojis.
 
@@ -85,13 +93,14 @@ You can suggest changes to the canvas with the ${PROPOSE_TOOL} tool: edits to do
 - Always reply in text first, even if it's one sentence saying what you're suggesting. Never call the tool without replying. Then call it at most once.
 
 Document edits:
-- Only documents in <upstream> can be edited. Change only the blocks that need it; prefer small, targeted edits over rewriting.
+- Only documents in <upstream> can be edited, not linked docs. To change a linked doc, suggest a new document with the new version. Change only the blocks that need it; prefer small, targeted edits over rewriting.
 - Block numbers refer to the document as shown. Write block content as markdown, without the <block> tags.
 
 New nodes and connections:
 - A new document holds writing worth keeping: a decision, a plan, findings. A new chat is a separate line of conversation worth having on its own.
 - A connection's \`to\` reads its \`from\`, and only a chat can read. To keep a new document in this conversation's context, connect it into this: {from: its ref, to: "this"}. To start a new chat from what's here, connect this into it: {from: "this", to: its ref}.
 
+An <attached> note at the end of a user message names the nodes they attached to it (files from their computer, now in <upstream>): that's usually what the message is about.
 A <suggestion> note at the end of one of your earlier replies says what happened to what you suggested there. These notes are added by the system: never write one yourself. Don't suggest again what the user rejected or left out unless they ask.`;
 
 const WAITING = `You suggested changes earlier that the user hasn't accepted or rejected yet (see <waiting_suggestion>). A new suggestion replaces the waiting one, so if you suggest again, include what should stay from it: anything you leave out is dropped. Your reason describes the whole suggestion.`;
@@ -107,7 +116,7 @@ const LEFT_OUT = (n: number) =>
  * connections back from the node. A group stands for its members and ends
  * the walk there.
  */
-async function walkUpstream(ctx: QueryCtx, start: Id<"nodes">): Promise<Doc<"nodes">[]> {
+export async function walkUpstream(ctx: QueryCtx, start: Id<"nodes">): Promise<Doc<"nodes">[]> {
   const seen = new Set<Id<"nodes">>([start]);
   const found: Doc<"nodes">[] = [];
   let frontier: Id<"nodes">[] = [start];
@@ -151,16 +160,26 @@ export async function buildPromptContext(ctx: QueryCtx, nodeId: Id<"nodes">): Pr
   // Nearest first: when it doesn't all fit, the farthest go.
   const read: Omit<UpstreamNode, "handle">[] = [];
   let chars = 0;
+  let files = 0;
   let leftOut = 0;
   for (const upstream of await walkUpstream(ctx, nodeId)) {
-    const body = await nodeType(upstream).toContext(ctx, upstream);
+    const type = nodeType(upstream);
+    const body = await type.toContext(ctx, upstream);
     if (body === null) continue;
+    const file = type.toFile ? await type.toFile(ctx, upstream) : null;
+    // A file type whose file is gone has nothing to read.
+    if (type.toFile && !file) continue;
     const clipped = body.slice(0, MAX_NODE_CHARS);
-    if (read.length >= MAX_UPSTREAM || chars + clipped.length > MAX_UPSTREAM_CHARS) {
+    if (
+      read.length >= MAX_UPSTREAM ||
+      chars + clipped.length > MAX_UPSTREAM_CHARS ||
+      (file && files >= MAX_FILES)
+    ) {
       leftOut++;
       continue;
     }
     chars += clipped.length;
+    if (file) files++;
     const version = upstream.data.type === "document" ? (await documentOf(ctx, upstream._id))?.version : undefined;
     read.push({
       nodeId: upstream._id,
@@ -168,6 +187,7 @@ export async function buildPromptContext(ctx: QueryCtx, nodeId: Id<"nodes">): Pr
       title: upstream.title,
       body: clipped,
       ...(version !== undefined && { version }),
+      ...(file && { file }),
     });
   }
   const upstream = read.reverse().map((n, i) => ({ handle: `n${i + 1}`, ...n }));
@@ -183,6 +203,7 @@ export async function buildPromptContext(ctx: QueryCtx, nodeId: Id<"nodes">): Pr
     messages.push({
       role: turn.role,
       content: turn.content,
+      ...(turn.attachments && { attachments: turn.attachments }),
       ...(suggestion && {
         suggestion: { reason: suggestion.reason, state: await suggestionState(ctx, suggestion), ...keptOf(suggestion) },
       }),
@@ -243,10 +264,15 @@ export function toModelInput(context: PromptContext): ModelInput {
 
   return {
     system: system.join("\n\n"),
+    files: context.upstream.flatMap((node) =>
+      node.file ? [{ handle: node.handle, title: node.title, type: node.type, ...node.file }] : [],
+    ),
     messages: mergeTurns(
       context.messages.map((turn) => ({
         role: turn.role,
-        content: turn.suggestion ? `${turn.content}\n\n${suggestionNote(turn.suggestion)}` : turn.content,
+        content: [turn.content, attachedNote(turn, context.upstream), turn.suggestion && suggestionNote(turn.suggestion)]
+          .filter(Boolean)
+          .join("\n\n"),
       })),
     ),
     current,
@@ -254,8 +280,9 @@ export function toModelInput(context: PromptContext): ModelInput {
 }
 
 function upstreamTag(node: UpstreamNode): string {
-  const body =
-    node.type === "document"
+  const body = node.file
+    ? `(attached at the start of the conversation, labelled ${node.handle})`
+    : node.type === "document"
       ? splitBlocks(node.body)
           .map((block, i) => `<block n="${i + 1}">\n${block}\n</block>`)
           .join("\n")
@@ -276,6 +303,17 @@ function mergeTurns(turns: ModelInput["messages"]): ModelInput["messages"] {
     else merged.push({ ...turn });
   }
   return merged;
+}
+
+/**
+ * Which upstream nodes the user attached to this message, by id, so the
+ * model knows what "this" refers to. Files no longer connected are left out.
+ */
+function attachedNote(turn: Turn, upstream: UpstreamNode[]): string {
+  const byId = new Map(upstream.map((n) => [n.nodeId as string, n]));
+  const attached = (turn.attachments ?? []).flatMap((id) => byId.get(id) ?? []);
+  if (attached.length === 0) return "";
+  return `<attached>${attached.map((n) => `${n.handle} "${escapeAttribute(n.title)}"`).join(", ")}</attached>`;
 }
 
 const OUTCOMES: Record<SuggestionState, string> = {

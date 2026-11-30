@@ -2,7 +2,7 @@
 
 import { useRef, type ReactNode } from "react";
 import { ContextMenu } from "@base-ui/react/context-menu";
-import { Maximize, Network } from "lucide-react";
+import { FileUp, Maximize, Network } from "lucide-react";
 import { findShortcut, type ShortcutId } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { NODE_META } from "@/components/nodes/meta";
@@ -13,19 +13,23 @@ import { popupDivider, popupSection, popupSurface } from "@/components/layout/si
 type Point = { x: number; y: number };
 
 /*
- * Right-click on empty canvas: add a chat or document where you clicked,
- * tidy up, zoom to fit. Each row shows its key. Nodes, connections and
- * the selection box stop the right-click before it gets here (they have
- * none of their own yet), so it opens on the empty canvas only.
+ * Right-click on empty canvas: add a chat, a document, or an image or PDF
+ * from your computer where you clicked, tidy up, zoom to fit. Each row
+ * shows its key. Nodes, connections and the selection box stop the
+ * right-click before it gets here (they have none of their own yet), so
+ * it opens on the empty canvas only.
  */
 export function CanvasContextMenu({
   onAdd,
+  onAddFile,
   onTidy,
   onZoomToFit,
   children,
 }: {
   /** Adds a node with its header at a point on screen. */
   onAdd: (type: "chat" | "document", at: Point) => void;
+  /** Opens the file picker, for files to add at a point on screen. */
+  onAddFile: (at: Point) => void;
   onTidy: () => void;
   onZoomToFit: () => void;
   /** The canvas. */
@@ -56,6 +60,7 @@ export function CanvasContextMenu({
                 shortcut="new-document"
                 onClick={() => onAdd("document", openedAt.current)}
               />
+              <Row icon={<FileUp />} label="Add image or PDF…" onClick={() => onAddFile(openedAt.current)} />
             </div>
             <ContextMenu.Separator className={popupDivider} />
             <div className={popupSection}>

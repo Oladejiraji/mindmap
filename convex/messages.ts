@@ -3,7 +3,7 @@ import { ConvexError } from "convex/values";
 import { internalMutation } from "./_generated/server";
 import type { MutationCtx } from "./_generated/server";
 import type { Doc } from "./_generated/dataModel";
-import { requireNode } from "./lib/access";
+import { findNode } from "./lib/access";
 import { unplacedOpValidator } from "./lib/canvasOps";
 import { placeOps } from "./lib/suggestions";
 import { userQuery } from "./lib/functions";
@@ -31,7 +31,7 @@ const MAX_MESSAGES = 500;
 export const listByNode = userQuery({
   args: { nodeId: v.id("nodes") },
   handler: async (ctx, args) => {
-    await requireNode(ctx, args.nodeId);
+    if (!(await findNode(ctx, args.nodeId))) return [];
     const chat = await ctx.db
       .query("chats")
       .withIndex("by_nodeId", (q) => q.eq("nodeId", args.nodeId))

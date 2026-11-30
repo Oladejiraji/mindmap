@@ -9,12 +9,14 @@ import {
 } from "react";
 import { decodeHtmlEntities, type Editor } from "@tiptap/core";
 import { EditorContent, useEditor, useEditorState } from "@tiptap/react";
+import { parseLink } from "@convex-lib/integrations";
 import StarterKit from "@tiptap/starter-kit";
 import { Placeholder } from "@tiptap/extensions";
 import { Markdown } from "@tiptap/markdown";
 import { Menu } from "@base-ui/react/menu";
 import { cva } from "class-variance-authority";
-import { GitBranch, Mic, Plus, Square } from "lucide-react";
+import { motion } from "motion/react";
+import { GitBranch, Mic, Paperclip, Plus, Square } from "lucide-react";
 import { SendIcon } from "@/components/icons/send-icon";
 import { cn } from "@/lib/utils";
 import { Tip } from "@/components/ui/tooltip";
@@ -23,6 +25,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { RenderIf } from "@/components/shared/render-if";
 import { PasteMarkdown } from "@/components/editor/paste-markdown";
 import { SubmitOnEnter } from "./submit-on-enter";
+import { AttachmentTiles, type TileData } from "./attachment-tiles";
 
 // Must match MAX_MESSAGE_CONTENT in convex/lib/validation.ts.
 const MAX_MESSAGE_CONTENT = 32_000;
@@ -124,11 +127,27 @@ export type ChatInputProps = {
   /** Use "large" when the box is the main thing on the page. */
   size?: "default" | "large";
   className?: string;
+  /** Files attached so far, shown as tiles above the text. */
+  attachments?: TileData[];
+  /** Turns on attaching: the + button, pasting files and dropping them on the box. */
+  onAttach?: (files: File[]) => void;
+  /** Attaches a pasted link to a doc a provider can read (a Google Doc…), instead of pasting it as text. */
+  onAttachLink?: (url: string) => void;
+  onRemoveAttachment?: (key: string) => void;
+  /** Opens what a tile was made into. */
+  onOpenAttachment?: (key: string) => void;
+  /** Files still uploading: sending waits. */
+  attachmentsBusy?: boolean;
+  /** What the file picker accepts. */
+  accept?: string;
 };
 
 /**
  * The chat composer: a markdown text box (Tiptap) with Send/Stop, a +
- * button, and optional context chips and starters.
+ * button, and optional context chips and starters. With `onAttach`, the
+ * + button picks files, and files pasted or dropped on the box are
+ * attached too, shown as tiles above the text. With `onAttachLink`, a
+ * pasted link to a doc a provider can read is attached the same way.
  *
  * Enter sends, Shift+Enter breaks the line; inside a list or code block,
  * Enter edits and Cmd/Ctrl+Enter sends. The text clears only once
@@ -147,8 +166,21 @@ export function ChatInput({
   startersLoading = false,
   size = "default",
   className,
+  attachments = [],
+  onAttach,
+  onAttachLink,
+  onRemoveAttachment,
+  onOpenAttachment,
+  attachmentsBusy = false,
+  accept,
 }: ChatInputProps) {
   const [sending, setSending] = useState(false);
+  // Files dragged over the box: a dashed tile shows where they'll land.
+  const [dragOver, setDragOver] = useState(false);
+  const pickerRef = useRef<HTMLInputElement>(null);
+  // The latest onAttach, for the editor's paste handler (made once).
+  const attachRef = useRef(onAttach);
+  const attachLinkRef = useRef(onAttachLink);
   // The editor's handlers are created once, so they call through refs.
   const submitRef = useRef<() => void>(() => {});
   const finishFillRef = useRef<() => void>(() => {});
@@ -210,6 +242,20 @@ export function ChatInput({
           return false;
         },
       },
+      // Pasted files, and a pasted link to a doc, are attached rather than pasted as text.
+      handlePaste: (_view, event) => {
+        const files = [...(event.clipboardData?.files ?? [])];
+        if (files.length > 0 && attachRef.current) {
+          attachRef.current(files);
+          return true;
+        }
+        const text = event.clipboardData?.getData("text/plain") ?? "";
+        if (files.length === 0 && attachLinkRef.current && parseLink(text)) {
+          attachLinkRef.current(text.trim());
+          return true;
+        }
+        return false;
+      },
     },
   });
 
@@ -224,7 +270,7 @@ export function ChatInput({
 
   const length = message.length;
   const isOver = length > MAX_MESSAGE_CONTENT;
-  const canSend = length > 0 && !isOver && !disabled && !busy && !sending;
+  const canSend = length > 0 && !isOver && !disabled && !busy && !sending && !attachmentsBusy;
   const showStop = busy && onStop !== undefined;
   const showCounter = length >= COUNTER_THRESHOLD;
 
@@ -294,7 +340,34 @@ export function ChatInput({
   useLayoutEffect(() => {
     submitRef.current = () => void handleSend();
     finishFillRef.current = finishFill;
+    attachRef.current = onAttach;
+    attachLinkRef.current = onAttachLink;
   });
+
+  const hasFiles = (e: React.DragEvent) => e.dataTransfer.types.includes("Files");
+  // Dropped on the box, files are attached here, not added to the canvas behind it.
+  const dropHandlers = onAttach
+    ? {
+        onDragOver: (e: React.DragEvent) => {
+          if (!hasFiles(e)) return;
+          e.preventDefault();
+          e.stopPropagation();
+          e.dataTransfer.dropEffect = "copy";
+          if (!dragOver) setDragOver(true);
+        },
+        onDragLeave: (e: React.DragEvent) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragOver(false);
+        },
+        onDrop: (e: React.DragEvent) => {
+          if (!hasFiles(e)) return;
+          e.preventDefault();
+          e.stopPropagation();
+          setDragOver(false);
+          onAttach([...e.dataTransfer.files]);
+        },
+      }
+    : {};
+  const showTiles = attachments.length > 0 || dragOver;
 
   // Unmounting mid-fill: stop the frames, which would write to a gone editor.
   useEffect(
@@ -310,7 +383,22 @@ export function ChatInput({
 
   return (
     <div className={className}>
-      <div className={card({ size })}>
+      <div className={card({ size })} {...dropHandlers}>
+        {/* Opens at once, closes with an ease, so the box doesn't jump. */}
+        <motion.div
+          initial={false}
+          animate={{ height: showTiles ? "auto" : 0 }}
+          transition={showTiles ? { duration: 0 } : { duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
+          className="-mx-1 overflow-hidden px-1"
+        >
+          <AttachmentTiles
+            tiles={attachments}
+            ghost={dragOver}
+            onRemove={onRemoveAttachment}
+            onOpen={onOpenAttachment}
+            className="pt-1 pb-2"
+          />
+        </motion.div>
         {context && context.length > 0 && (
           <div
             className="flex flex-wrap items-center gap-1.5"
@@ -368,7 +456,29 @@ export function ChatInput({
         </RenderIf>
 
         <div className="flex items-center gap-1.5">
-          <RenderIf condition={!onNewBranch}>
+          <RenderIf condition={!!onAttach}>
+            <input
+              ref={pickerRef}
+              type="file"
+              multiple
+              accept={accept}
+              hidden
+              onChange={(e) => {
+                const files = [...(e.target.files ?? [])];
+                // Cleared, so picking the same file again still fires.
+                e.target.value = "";
+                if (files.length) onAttach?.(files);
+              }}
+            />
+          </RenderIf>
+          <RenderIf condition={!onNewBranch && !!onAttach}>
+            <Tip label="Attach files" side="top">
+              <button type="button" aria-label="Attach files" onClick={() => pickerRef.current?.click()} className={roundButton}>
+                <Plus strokeWidth={1.75} />
+              </button>
+            </Tip>
+          </RenderIf>
+          <RenderIf condition={!onNewBranch && !onAttach}>
             <ComingSoonButton
               label="Attachments"
               tip="Attachments are coming soon"
@@ -389,6 +499,15 @@ export function ChatInput({
                   className="z-50"
                 >
                   <Menu.Popup className="corner-squircle min-w-48 rounded-4xl bg-surface-modal p-1.5 text-body-sm text-fg-primary shadow-large outline-none">
+                    <RenderIf condition={!!onAttach}>
+                      <Menu.Item
+                        onClick={() => pickerRef.current?.click()}
+                        className="corner-squircle flex h-8 cursor-pointer items-center gap-2 rounded-[14px] px-2 outline-none data-highlighted:bg-transparent-hover [&_svg]:size-4 [&_svg]:text-fg-tertiary"
+                      >
+                        <Paperclip />
+                        Attach files
+                      </Menu.Item>
+                    </RenderIf>
                     <Menu.Item
                       onClick={onNewBranch}
                       className="corner-squircle flex h-8 cursor-pointer items-center gap-2 rounded-[14px] px-2 outline-none data-highlighted:bg-transparent-hover [&_svg]:size-4 [&_svg]:text-fg-tertiary"

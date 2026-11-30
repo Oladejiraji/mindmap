@@ -62,6 +62,41 @@ export const project = internalMutation({
   },
 });
 
+/**
+ * How old a stored file must be before it's swept for having no node: an
+ * upload is made a node right after it lands, so a day leaves plenty of
+ * room for one still on its way.
+ */
+export const KEEP_UNUSED_FILE_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Deletes stored files no node uses: uploads whose node was never made
+ * (a drop that failed partway). A deleted node keeps its files until it's
+ * purged. Walks the whole storage table in pages. Run daily (crons.ts).
+ */
+export const orphanFiles = internalMutation({
+  args: { cursor: v.optional(v.union(v.string(), v.null())) },
+  handler: async (ctx, args) => {
+    const cutoff = Date.now() - KEEP_UNUSED_FILE_MS;
+    const page = await ctx.db.system.query("_storage").paginate({ numItems: BATCH, cursor: args.cursor ?? null });
+    for (const file of page.page) {
+      if (file._creationTime > cutoff) continue;
+      const used =
+        (await ctx.db
+          .query("nodes")
+          .withIndex("by_data_storageId", (q) => q.eq("data.storageId", file._id))
+          .first()) ??
+        (await ctx.db
+          .query("nodes")
+          .withIndex("by_data_previewStorageId", (q) => q.eq("data.previewStorageId", file._id))
+          .first());
+      if (!used) await ctx.storage.delete(file._id);
+    }
+    if (!page.isDone) await ctx.scheduler.runAfter(0, internal.purge.orphanFiles, { cursor: page.continueCursor });
+    return null;
+  },
+});
+
 /** Removes a node, its type's rows, its thread and suggestions, and every connection into or out of it. */
 async function purgeNode(ctx: MutationCtx, node: Doc<"nodes">): Promise<void> {
   await nodeType(node).purge(ctx, node);

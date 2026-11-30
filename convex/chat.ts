@@ -9,6 +9,7 @@ import { maybeGenerateTitle, streamAssistantResponse } from "./lib/llm";
 import { countReply } from "./lib/replying";
 import { normalizeMessageContent, UNTITLED } from "./lib/validation";
 import { closeReply } from "./messages";
+import { refreshUpstream } from "./linkedDocs";
 
 /*
  * A node's AI thread. Sending is a mutation that saves the user's message,
@@ -24,17 +25,38 @@ const REPLY_TIMEOUT_MS = 11 * 60 * 1000;
 const replyInProgress = () =>
   new ConvexError({ code: "REPLY_IN_PROGRESS", message: "Wait for the reply to finish, or stop it" });
 
+/** How many files one message can have attached. */
+const MAX_ATTACHMENTS = 20;
+
 export const send = llmMutation({
-  args: { nodeId: v.id("nodes"), content: v.string() },
+  args: {
+    nodeId: v.id("nodes"),
+    content: v.string(),
+    /** Files attached in the composer: nodes already connected into this chat (files.addFiles with connectTo). */
+    attachments: v.optional(v.array(v.id("nodes"))),
+  },
   handler: async (ctx, args) => {
     const { node } = await requireNode(ctx, args.nodeId);
     const content = normalizeMessageContent(args.content);
+    const attachments = [...new Set(args.attachments ?? [])];
+    if (attachments.length > MAX_ATTACHMENTS) throw new ConvexError(`A message can have up to ${MAX_ATTACHMENTS} files`);
+    for (const id of attachments) {
+      const { node: attached } = await requireNode(ctx, id);
+      if (attached.projectId !== node.projectId) throw new ConvexError({ code: "NOT_FOUND", message: "Not found" });
+    }
     const chatId = await getOrCreateChat(ctx, node);
     const last = await lastMessage(ctx, chatId);
     if (last?.isStreaming) throw replyInProgress();
 
     const index = (last?.index ?? -1) + 1;
-    await ctx.db.insert("messages", { projectId: node.projectId, chatId, role: "user", content, index });
+    await ctx.db.insert("messages", {
+      projectId: node.projectId,
+      chatId,
+      role: "user",
+      content,
+      index,
+      ...(attachments.length > 0 && { attachments }),
+    });
     await startReply(ctx, chatId, node, index + 1, node.title === UNTITLED ? content : undefined);
     return null;
   },
@@ -81,6 +103,8 @@ export const respond = internalAction({
     titleFrom: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
+    // So the reply reads the latest of each linked doc.
+    await refreshUpstream(ctx, args.nodeId);
     await Promise.all([
       streamAssistantResponse(ctx, args.nodeId, args.messageId),
       args.titleFrom && maybeGenerateTitle(ctx, args.nodeId, args.titleFrom),
