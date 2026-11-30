@@ -4,7 +4,7 @@ import type { Doc } from "@convex/dataModel";
 import { RenderIf } from "@/components/shared/render-if";
 import { MessageBubble } from "../message-bubble";
 import { SuggestionCard, SuggestionPlaceholder, type Suggestion } from "../suggestion-card";
-import { ReplyActions } from "./reply-actions";
+import { MessageActions } from "./message-actions";
 import { ReplyInterrupted } from "./reply-interrupted";
 import { ReplySteps } from "./reply-steps";
 
@@ -26,7 +26,7 @@ export function MessageItem({
   reads?: string[];
   /** Offers Try again if this reply failed. */
   onRetry?: () => void;
-  /** Shows the actions under a finished reply. */
+  /** Adds Branch from here to the actions under a finished reply. */
   onBranch?: () => void;
 }) {
   const isReply = message.role !== "user";
@@ -51,9 +51,9 @@ export function MessageItem({
       <RenderIf condition={message.interrupted !== undefined}>
         <ReplyInterrupted failed={message.interrupted === "failed"} onRetry={onRetry} />
       </RenderIf>
-      {isReply && !message.isStreaming && onBranch && (
-        <ReplyActions content={message.content} onBranch={onBranch} />
-      )}
+      <RenderIf condition={!message.isStreaming && !!message.content.trim()}>
+        <MessageActions content={message.content} onBranch={isReply ? onBranch : undefined} mine={!isReply} />
+      </RenderIf>
     </div>
   );
 }

@@ -27,6 +27,7 @@ export function useCanvasEdits(projectId: Id<"projects">) {
   // One stack per canvas, for as long as it's open.
   const [stack] = useState(() => new UndoStack());
   const createNode = useMutation(api.nodes.create);
+  const importNodes = useMutation(api.nodes.importDocuments);
   const moveNodes = useMutation(api.nodes.move);
   const resizeNode = useMutation(api.nodes.resize);
   const removeNodes = useMutation(api.nodes.remove);
@@ -72,6 +73,18 @@ export function useCanvasEdits(projectId: Id<"projects">) {
           redo: () => restoreNodes({ nodeIds: [nodeId] }),
         });
         return nodeId;
+      },
+
+      /** Adds a document for each dropped markdown file; one undo step for them all. */
+      importDocuments: async (documents: { title: string; content: string; position: Position }[]) => {
+        const nodeIds = await importNodes({ projectId, documents }).catch(failed("add those files"));
+        if (!nodeIds?.length) return;
+        stack.push({
+          label: "add those files",
+          undo: () => removeNodes({ nodeIds }),
+          redo: () => restoreNodes({ nodeIds }),
+        });
+        return nodeIds;
       },
 
       /** Deletes nodes (a group with its members) and connections, with a Restore toast. */
@@ -199,6 +212,7 @@ export function useCanvasEdits(projectId: Id<"projects">) {
     stack,
     projectId,
     createNode,
+    importNodes,
     moveNodes,
     resizeNode,
     removeNodes,

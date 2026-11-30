@@ -60,7 +60,7 @@ export function useTabSurface(scrollerRef: RefObject<HTMLElement | null>) {
   };
 
   // Positions are relative to the strip (the SVG's origin), which may hold
-  // more than the scroller (e.g. the tab search button on its left).
+  // more than the scroller (e.g. Home on its left, the tab search on its right).
   /** Where the tab is drawn right now, including drag and layout-animation transforms. */
   const drawnLeft = (tab: HTMLElement) => {
     const strip = scrollerRef.current?.parentElement;

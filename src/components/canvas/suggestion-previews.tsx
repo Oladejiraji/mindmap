@@ -85,7 +85,9 @@ export function useSuggestionPreviews(projectId: Id<"projects">) {
         }
       }
     }
-    return { ghosts, edges, documents };
+    // The chats with changes waiting, previewed or not.
+    const waiting = new Set<string>((pending ?? []).map((suggestion) => suggestion.nodeId));
+    return { ghosts, edges, documents, waiting };
   }, [pending, review]);
 }
 

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { api } from "./_generated/api";
 import { plainText, snippet } from "./lib/search";
-import { newNode, newProject, setup, UNAUTHORIZED } from "./test.helpers";
+import { NOT_FOUND, newNode, newProject, setup, UNAUTHORIZED } from "./test.helpers";
 
 async function seeded() {
   const users = setup();
@@ -91,5 +91,30 @@ describe("snippet", () => {
 
   test("is the start of the document when no word is found", () => {
     expect(snippet("Short document.", "zzz")).toBe("Short document.");
+  });
+});
+
+describe("recent", () => {
+  test("lists your newest nodes of one type, the project you're in first", async () => {
+    const { alice, trip } = await seeded();
+    const docs = await alice.query(api.search.recent, { type: "document", projectId: trip });
+    expect(docs.map((n) => n.title)).toEqual(["Kyoto", "Plans"]);
+    expect(docs[1]).toMatchObject({ type: "document", project: "Self-serve pricing", snippet: null });
+    const chats = await alice.query(api.search.recent, { type: "chat" });
+    expect(chats.map((n) => n.title)).toContain("Team seats");
+    expect(chats.every((n) => n.type === "chat")).toBe(true);
+  });
+
+  test("leaves out deleted nodes and other people's", async () => {
+    const { alice, bob, plans } = await seeded();
+    await alice.mutation(api.nodes.remove, { nodeIds: [plans] });
+    const docs = await alice.query(api.search.recent, { type: "document" });
+    expect(docs.map((n) => n.title)).toEqual(["Kyoto"]);
+    expect(await bob.query(api.search.recent, { type: "document" })).toEqual([]);
+  });
+
+  test("refuses a project you can't open", async () => {
+    const { bob, trip } = await seeded();
+    await expect(bob.query(api.search.recent, { type: "chat", projectId: trip })).rejects.toMatchObject(NOT_FOUND);
   });
 });

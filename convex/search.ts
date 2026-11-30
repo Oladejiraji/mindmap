@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 import type { QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import { canOpen } from "./lib/access";
+import { canOpen, requireProject } from "./lib/access";
 import { userQuery } from "./lib/functions";
 import { snippet } from "./lib/search";
 
@@ -85,6 +85,59 @@ export const search = userQuery({
       })),
       projects: projects.map((p) => ({ _id: p._id, name: p.name })),
     };
+  },
+});
+
+const MAX_RECENT = 8;
+/** How many of your projects recent nodes come from, besides the one you're in. */
+const RECENT_PROJECTS = 5;
+/** Nodes read per project, newest first, before keeping one type. */
+const NODES_PER_PROJECT = 200;
+
+/**
+ * Your newest chats or documents, for the palette before you type: the
+ * project you're in first, then your most recently changed projects.
+ * Newest first within each project. Same shape as a search's nodes.
+ */
+export const recent = userQuery({
+  args: {
+    type: v.union(v.literal("chat"), v.literal("document")),
+    /** The project you're in, listed first. */
+    projectId: v.optional(v.id("projects")),
+  },
+  handler: async (ctx, args) => {
+    const here = args.projectId ? await requireProject(ctx, args.projectId) : null;
+    const yours = await ctx.db
+      .query("projects")
+      .withIndex("by_userId_and_updatedAt", (q) => q.eq("userId", ctx.userId))
+      .order("desc")
+      .take(RECENT_PROJECTS + 1);
+    const projects = [...(here ? [here] : []), ...yours.filter((p) => p._id !== here?._id)].slice(
+      0,
+      RECENT_PROJECTS + (here ? 1 : 0),
+    );
+
+    const found: { node: Doc<"nodes">; project: string }[] = [];
+    for (const project of projects) {
+      if (found.length >= MAX_RECENT) break;
+      const nodes = await ctx.db
+        .query("nodes")
+        .withIndex("by_projectId_and_deletedAt", (q) => q.eq("projectId", project._id).eq("deletedAt", undefined))
+        .order("desc")
+        .take(NODES_PER_PROJECT);
+      for (const node of nodes) {
+        if (node.data.type === args.type) found.push({ node, project: project.name });
+      }
+    }
+
+    return found.slice(0, MAX_RECENT).map(({ node, project }) => ({
+      _id: node._id,
+      projectId: node.projectId,
+      type: node.data.type,
+      title: node.title,
+      project,
+      snippet: null,
+    }));
   },
 });
 

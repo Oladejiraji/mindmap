@@ -42,6 +42,10 @@ import { useFlowNodes, type CanvasNode } from "./use-flow-nodes";
 import { DocumentPreviewsProvider, useSuggestionPreviews } from "./suggestion-previews";
 import { useTidy } from "./use-tidy";
 import { ZoomControls } from "./zoom-controls";
+import { CanvasContextMenu } from "./canvas-context-menu";
+import { useCanvasFileDrop } from "./canvas-file-drop";
+import { dropPositions } from "@/lib/dropped-files";
+import { canvasSelection } from "@/lib/canvas-hints";
 
 /*
  * A project's canvas: its nodes as cards where they were put, and the
@@ -227,6 +231,23 @@ function Canvas({ projectId }: { projectId: Id<"projects"> }) {
   // The node in focus, if it's still there. A group has nothing of its own to show.
   const focusId = searchParams.get("focus");
   const focused = focusId ? nodes?.find((n) => n._id === focusId && n.data.type !== "group") : undefined;
+
+  // What the hint pill describes.
+  const hintSelection = canvasSelection({
+    nodes: selectedIds.flatMap((id) => byId.get(id) ?? []),
+    connections: selectedEdgeIds.size,
+    suggestionNodeIds: previews.waiting,
+  });
+
+  // Dropped markdown files become documents, in a row from where they fell.
+  const fileDrop = useCanvasFileDrop({
+    enabled: !focused,
+    onDocuments: (documents, at) => {
+      const positions = dropPositions(documents.length, screenToFlowPosition(at), NODE_META.document.defaultSize.width);
+      void edits.importDocuments(documents.map((doc, i) => ({ ...doc, position: positions[i] })));
+    },
+  });
+
   const leaveFocus = useCallback(() => {
     if (focusedHereRef.current) router.back();
     else router.replace(routes.project(projectId));
@@ -300,51 +321,61 @@ function Canvas({ projectId }: { projectId: Id<"projects"> }) {
       data-ready-project={projectId}
       onMouseMove={(e) => (pointerRef.current = { x: e.clientX, y: e.clientY })}
       onMouseLeave={() => (pointerRef.current = null)}
+      {...fileDrop.handlers}
       className="@container relative h-full w-full overflow-hidden"
     >
+      {fileDrop.overlay}
+      {fileDrop.dialog}
       <CanvasActionsProvider value={actions}>
         <DocumentPreviewsProvider value={previews.documents}>
           {/* The canvas stays mounted under a node in focus, so zoom and pan survive. */}
           <div inert={!!focused} className="absolute inset-0">
-            <ReactFlow<CanvasNode>
-              nodes={allNodes}
-              edges={allEdges}
-              onNodesChange={onNodesChange}
-              onEdgesChange={onEdgesChange}
-              onNodeDragStart={onNodeDragStart}
-              onNodeDrag={onNodeDrag}
-              onNodeDragStop={onNodeDragStop}
-              onSelectionChange={onSelectionChange}
-              onConnect={onConnect}
-              onConnectEnd={onConnectEnd}
-              isValidConnection={isValidConnection}
-              // ⌘-click (Ctrl-click) on empty canvas: a chat there.
-              onPaneClick={(e) => {
-                if (e.metaKey || e.ctrlKey) addNode("chat", { x: e.clientX, y: e.clientY });
-              }}
-              nodeTypes={nodeTypes}
-            // Stepped lines, as the old canvas drew them.
-            defaultEdgeOptions={{ type: "smoothstep" }}
-              fitView={!savedViewport}
-              fitViewOptions={{ padding: 0.4 }}
-              defaultViewport={savedViewport ?? undefined}
-              onMoveEnd={(_, viewport) => setStorageItem(viewportKey, viewport)}
-              // Shift-click (or ⌘/Ctrl-click) adds to the selection; Shift-drag
-              // on empty canvas draws a selection box.
-              multiSelectionKeyCode={["Shift", "Meta", "Control"]}
-              // Deleting goes through the server (and undo), not React Flow's own removal.
-              deleteKeyCode={null}
-              proOptions={{ hideAttribution: true }}
-            >
-              <ZoomControls onTidy={tidy} />
-              <MiniMap
-                nodeStrokeWidth={3}
-                zoomable
-                pannable
-                className="bg-muted/50! border! border-border! rounded-xl! shadow-default!"
-              />
-            </ReactFlow>
-            <CanvasShortcuts expanded={shortcutsOpen} onExpandedChange={setShortcutsOpen} />
+            <CanvasContextMenu onAdd={addNode} onTidy={tidy} onZoomToFit={zoomToFit}>
+              <ReactFlow<CanvasNode>
+                nodes={allNodes}
+                edges={allEdges}
+                onNodesChange={onNodesChange}
+                onEdgesChange={onEdgesChange}
+                onNodeDragStart={onNodeDragStart}
+                onNodeDrag={onNodeDrag}
+                onNodeDragStop={onNodeDragStop}
+                onSelectionChange={onSelectionChange}
+                onConnect={onConnect}
+                // The canvas's menu is for empty canvas: nodes, connections
+                // and the selection don't pass a right-click on to it.
+                onNodeContextMenu={(e) => e.stopPropagation()}
+                onEdgeContextMenu={(e) => e.stopPropagation()}
+                onSelectionContextMenu={(e) => e.stopPropagation()}
+                onConnectEnd={onConnectEnd}
+                isValidConnection={isValidConnection}
+                // ⌘-click (Ctrl-click) on empty canvas: a chat there.
+                onPaneClick={(e) => {
+                  if (e.metaKey || e.ctrlKey) addNode("chat", { x: e.clientX, y: e.clientY });
+                }}
+                nodeTypes={nodeTypes}
+              // Stepped lines, as the old canvas drew them.
+              defaultEdgeOptions={{ type: "smoothstep" }}
+                fitView={!savedViewport}
+                fitViewOptions={{ padding: 0.4 }}
+                defaultViewport={savedViewport ?? undefined}
+                onMoveEnd={(_, viewport) => setStorageItem(viewportKey, viewport)}
+                // Shift-click (or ⌘/Ctrl-click) adds to the selection; Shift-drag
+                // on empty canvas draws a selection box.
+                multiSelectionKeyCode={["Shift", "Meta", "Control"]}
+                // Deleting goes through the server (and undo), not React Flow's own removal.
+                deleteKeyCode={null}
+                proOptions={{ hideAttribution: true }}
+              >
+                <ZoomControls onTidy={tidy} />
+                <MiniMap
+                  nodeStrokeWidth={3}
+                  zoomable
+                  pannable
+                  className="bg-muted/50! border! border-border! rounded-xl! shadow-default!"
+                />
+              </ReactFlow>
+            </CanvasContextMenu>
+            <CanvasShortcuts selection={hintSelection} expanded={shortcutsOpen} onExpandedChange={setShortcutsOpen} />
           </div>
           <RenderIf condition={!!focused}>
             <div className="absolute inset-0 z-30 bg-background bg-(image:--gradient-panel) motion-safe:animate-in motion-safe:fade-in-0 motion-safe:zoom-in-98">

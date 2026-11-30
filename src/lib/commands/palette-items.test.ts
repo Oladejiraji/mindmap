@@ -6,11 +6,14 @@ import type { Command } from "./types";
 const command = (title: string): Command => ({ id: title, title, run: () => {} });
 const COMMANDS = [command("Tidy up"), command("Download project")];
 const RECENT = Array.from({ length: 7 }, (_, i) => ({ _id: `p${i}` as Id<"projects">, name: `Project ${i}` }));
+const node = (id: string, type: "chat" | "document" | "group", title: string) =>
+  ({ _id: id, projectId: "t1", type, title, project: "Pricing", snippet: null }) as SearchResults["nodes"][number];
 const FOUND: SearchResults = {
-  nodes: [{ _id: "n1", projectId: "t1", type: "document", title: "Team plan", project: "Pricing", snippet: null }] as SearchResults["nodes"],
+  nodes: [node("n1", "document", "Team plan"), node("n2", "chat", "Team seats"), node("n3", "group", "Team")],
   projects: [{ _id: "t1", name: "Pricing" }] as SearchResults["projects"],
 };
 const NOTHING: SearchResults = { nodes: [], projects: [] };
+const home: Command = { id: "home", title: "Go to Home", group: "navigation", run: () => {} };
 
 const shape = (groups: ReturnType<typeof paletteGroups>) => groups.map((g) => [g.label, g.items.map((i) => i.key)]);
 
@@ -23,18 +26,19 @@ describe("paletteGroups", () => {
     ]);
   });
 
-  test("while typing: matching commands (best first), then nodes, then projects", () => {
+  test("while typing: matching commands (best first), then chats, documents, groups, projects", () => {
     const groups = paletteGroups({ query: "p", commands: COMMANDS, search: FOUND, recentProjects: RECENT });
     expect(shape(groups)).toEqual([
       // "project" starts with p; "Tidy up" only has one inside a word.
       ["Actions", ["command:Download project", "command:Tidy up"]],
-      ["Nodes", ["node:n1"]],
+      ["Chats", ["node:n2"]],
+      ["Documents", ["node:n1"]],
+      ["Groups", ["node:n3"]],
       ["Projects", ["project:t1"]],
     ]);
   });
 
   test("lists commands that take you somewhere under Navigation, after the actions", () => {
-    const home: Command = { id: "home", title: "Go to Home", group: "navigation", run: () => {} };
     const groups = paletteGroups({ query: "", commands: [home, ...COMMANDS], search: undefined, recentProjects: [] });
     expect(shape(groups)).toEqual([
       ["Actions", ["command:Tidy up", "command:Download project"]],
@@ -44,12 +48,41 @@ describe("paletteGroups", () => {
 
   test("leaves out groups with nothing in them", () => {
     const groups = paletteGroups({ query: "team", commands: COMMANDS, search: FOUND, recentProjects: [] });
-    expect(groups.map((g) => g.label)).toEqual(["Nodes", "Projects"]);
+    expect(groups.map((g) => g.label)).toEqual(["Chats", "Documents", "Groups", "Projects"]);
+  });
+
+  test("each filter keeps one kind of thing; groups only show under All", () => {
+    const args = { query: "p", commands: [home, ...COMMANDS], search: FOUND, recentProjects: [] };
+    const labels = (filter: "chat" | "document" | "project" | "command") =>
+      paletteGroups({ ...args, filter }).map((g) => g.label);
+    expect(labels("chat")).toEqual(["Chats"]);
+    expect(labels("document")).toEqual(["Documents"]);
+    expect(labels("project")).toEqual(["Projects"]);
+    expect(labels("command")).toEqual(["Actions"]);
+  });
+
+  test("Commands holds actions and navigation", () => {
+    const groups = paletteGroups({ query: "", commands: [home, ...COMMANDS], search: undefined, recentProjects: RECENT, filter: "command" });
+    expect(groups.map((g) => g.label)).toEqual(["Actions", "Navigation"]);
+  });
+
+  test("with nothing typed, Chats and Documents show recent ones, which All leaves out", () => {
+    const recent = [node("r1", "document", "Plans"), node("r2", "document", "Notes")];
+    const args = { query: "", commands: COMMANDS, search: undefined, recentProjects: [], recentNodes: recent };
+    expect(shape(paletteGroups({ ...args, filter: "document" }))).toEqual([["Recent documents", ["node:r1", "node:r2"]]]);
+    expect(paletteGroups(args).map((g) => g.label)).toEqual(["Actions"]);
   });
 
   test("offers to start a project when nothing matches", () => {
     const groups = paletteGroups({ query: " zebra ", commands: COMMANDS, search: NOTHING, recentProjects: RECENT });
     expect(groups).toEqual([{ label: "Actions", items: [{ kind: "start-chat", key: "start-chat", text: "zebra" }] }]);
+  });
+
+  test("offers it under Commands only when nothing matches at all", () => {
+    const args = { commands: COMMANDS, recentProjects: [], filter: "command" as const };
+    expect(paletteGroups({ ...args, query: "zebra", search: NOTHING })[0].items[0].kind).toBe("start-chat");
+    // Nodes matched, so no offer, even though Commands has nothing.
+    expect(paletteGroups({ ...args, query: "team", search: FOUND })).toEqual([]);
   });
 
   test("doesn't offer it while the search is still loading", () => {

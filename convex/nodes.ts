@@ -1,4 +1,5 @@
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
+import type { Id } from "./_generated/dataModel";
 import { internalMutation } from "./_generated/server";
 import { requireNode, requireNodes, requireProject } from "./lib/access";
 import { userMutation, userQuery } from "./lib/functions";
@@ -11,7 +12,8 @@ import {
   restoreNodes,
   sizeValidator,
 } from "./lib/graph";
-import { checkPosition, checkSize, normalizeTitle, UNTITLED } from "./lib/validation";
+import { documentOf, writeDocument } from "./lib/documentRows";
+import { checkPosition, checkSize, MAX_TITLE, normalizeTitle, UNTITLED } from "./lib/validation";
 
 /*
  * The canvas's nodes. Groups have their own functions (groups.ts); every
@@ -71,6 +73,42 @@ export const create = userMutation({
     }
     await ctx.db.patch(args.projectId, { updatedAt: Date.now() });
     return nodeId;
+  },
+});
+
+/** How many files one drop can add. */
+const MAX_IMPORT = 20;
+
+/**
+ * Adds a document node for each dropped markdown file, with its text, all
+ * in one transaction: either every file lands or none does. Returns the
+ * new nodes' ids, in order.
+ */
+export const importDocuments = userMutation({
+  args: {
+    projectId: v.id("projects"),
+    documents: v.array(v.object({ title: v.string(), content: v.string(), position: positionValidator })),
+  },
+  handler: async (ctx, args) => {
+    await requireProject(ctx, args.projectId);
+    if (args.documents.length === 0) return [];
+    if (args.documents.length > MAX_IMPORT) {
+      throw new ConvexError(`You can drop up to ${MAX_IMPORT} files at a time`);
+    }
+    const nodeIds: Id<"nodes">[] = [];
+    for (const { title, content, position } of args.documents) {
+      const nodeId = await insertNode(ctx, {
+        projectId: args.projectId,
+        userId: ctx.userId,
+        title: title.trim().slice(0, MAX_TITLE) || UNTITLED,
+        position,
+        data: { type: "document" },
+      });
+      await writeDocument(ctx, (await documentOf(ctx, nodeId))!, content);
+      nodeIds.push(nodeId);
+    }
+    await ctx.db.patch(args.projectId, { updatedAt: Date.now() });
+    return nodeIds;
   },
 });
 

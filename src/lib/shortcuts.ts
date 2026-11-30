@@ -8,8 +8,12 @@ export type Shortcut = {
   /** For looking a shortcut up from elsewhere (the command palette). */
   id: string;
   combo: readonly string[];
-  /** Pressed one after the other ("G then H"), not together. */
+  /** Pressed one after the other ("G then H"), not together. Run as a global sequence. */
   sequence?: boolean;
+  /** Typed in a document, one after the other ("# then Space"): markdown, not a key press. */
+  typed?: boolean;
+  /** Done with the mouse; `combo` holds its one name ("Drag a handle"). */
+  gesture?: boolean;
   label: string;
   hint: string;
 };
@@ -34,6 +38,12 @@ export const SHORTCUTS = [
         combo: ["⌘", "K"],
         label: "Commands and search",
         hint: "Run an action for where you are, or find a node or project.",
+      },
+      {
+        id: "all-shortcuts",
+        combo: ["⌘", "/"],
+        label: "Keyboard shortcuts",
+        hint: "Show every shortcut, in a panel you can search.",
       },
     ],
   },
@@ -224,8 +234,8 @@ export const SHORTCUTS = [
       {
         id: "canvas-shortcuts",
         combo: ["?"],
-        label: "Shortcuts",
-        hint: "Show or hide the canvas shortcut list.",
+        label: "Shortcuts for the selection",
+        hint: "Show or hide what you can do with what's selected.",
       },
       {
         id: "zoom",
@@ -233,6 +243,19 @@ export const SHORTCUTS = [
         label: "Zoom",
         hint: "Zoom in or out, or pinch and ⌘-scroll.",
       },
+    ],
+  },
+  {
+    group: "Mouse",
+    shortcuts: [
+      { id: "drag-handle", combo: ["Drag a handle"], gesture: true, label: "Connect", hint: "Connect it to another node, or drop it on empty canvas for a new chat." },
+      { id: "drag-corner", combo: ["Drag a corner"], gesture: true, label: "Resize", hint: "Resize the selected node." },
+      { id: "double-click", combo: ["Double-click"], gesture: true, label: "Rename", hint: "Rename a node." },
+      { id: "shift-click", combo: ["Shift-click"], gesture: true, label: "Select several", hint: "Add a node to the selection, or take it out." },
+      { id: "shift-drag", combo: ["Shift-drag"], gesture: true, label: "Select in a box", hint: "Draw a box on empty canvas to select what's in it." },
+      { id: "right-click", combo: ["Right-click"], gesture: true, label: "Canvas menu", hint: "Add a node where you clicked, tidy up or zoom to fit." },
+      { id: "drop-file", combo: ["Drop a file"], gesture: true, label: "Add files", hint: "Drop markdown files on the canvas to add them as documents." },
+      { id: "cmd-click", combo: ["⌘-click"], gesture: true, label: "Quick chat", hint: "⌘-click empty canvas for a new chat there." },
     ],
   },
   {
@@ -245,6 +268,25 @@ export const SHORTCUTS = [
         label: "New line",
         hint: "Start a new line without sending.",
       },
+    ],
+  },
+  {
+    group: "Editor",
+    // Tiptap's markdown input rules and marks (StarterKit, task lists).
+    shortcuts: [
+      { id: "md-heading-1", combo: ["#", "Space"], typed: true, label: "Heading 1", hint: "Start a line with # and a space." },
+      { id: "md-heading-2", combo: ["##", "Space"], typed: true, label: "Heading 2", hint: "Start a line with ## and a space." },
+      { id: "md-heading-3", combo: ["###", "Space"], typed: true, label: "Heading 3", hint: "Start a line with ### and a space." },
+      { id: "md-bullets", combo: ["-", "Space"], typed: true, label: "Bulleted list", hint: "Start a line with - and a space." },
+      { id: "md-numbers", combo: ["1.", "Space"], typed: true, label: "Numbered list", hint: "Start a line with 1. and a space." },
+      { id: "md-tasks", combo: ["[ ]", "Space"], typed: true, label: "Checklist", hint: "Start a line with [ ] and a space." },
+      { id: "md-quote", combo: [">", "Space"], typed: true, label: "Quote", hint: "Start a line with > and a space." },
+      { id: "md-code-block", combo: ["```", "Space"], typed: true, label: "Code block", hint: "Start a line with three backticks and a space." },
+      { id: "md-divider", combo: ["---"], typed: true, label: "Divider", hint: "Type three dashes on their own line." },
+      { id: "md-bold", combo: ["⌘", "B"], label: "Bold", hint: "Or wrap text in **two asterisks**." },
+      { id: "md-italic", combo: ["⌘", "I"], label: "Italic", hint: "Or wrap text in *one asterisk*." },
+      { id: "md-code", combo: ["⌘", "E"], label: "Inline code", hint: "Or wrap text in `backticks`." },
+      { id: "md-strike", combo: ["⌘", "⇧", "S"], label: "Strikethrough", hint: "Or wrap text in ~~two tildes~~." },
     ],
   },
   {
