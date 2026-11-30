@@ -1,7 +1,7 @@
 import { ConvexError, v } from "convex/values";
 import type { QueryCtx } from "./_generated/server";
 import type { Doc } from "./_generated/dataModel";
-import { requireNode } from "./lib/access";
+import { findNode, requireNode } from "./lib/access";
 import { documentOf as documentRow, writeDocument } from "./lib/documentRows";
 import { userMutation, userQuery } from "./lib/functions";
 
@@ -13,7 +13,8 @@ import { userMutation, userQuery } from "./lib/functions";
 export const get = userQuery({
   args: { nodeId: v.id("nodes") },
   handler: async (ctx, args) => {
-    const { node } = await requireNode(ctx, args.nodeId);
+    const node = await findNode(ctx, args.nodeId);
+    if (!node) return null;
     const document = await documentOf(ctx, node);
     return { content: document.content, version: document.version };
   },

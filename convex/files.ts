@@ -1,7 +1,7 @@
 import { ConvexError, v } from "convex/values";
 import type { MutationCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
-import { requireNode, requireProject } from "./lib/access";
+import { findNode, requireProject } from "./lib/access";
 import { fileKind, fileProblem, MAX_PREVIEW_BYTES, PREVIEW_TYPES } from "./lib/files";
 import { userMutation, userQuery } from "./lib/functions";
 import { insertNode, positionValidator, sizeValidator } from "./lib/graph";
@@ -132,8 +132,8 @@ async function discard(ctx: MutationCtx, files: UploadedFile[]) {
 export const url = userQuery({
   args: { nodeId: v.id("nodes") },
   handler: async (ctx, args) => {
-    const { node } = await requireNode(ctx, args.nodeId);
-    if (node.data.type !== "image" && node.data.type !== "pdf") return null;
+    const node = await findNode(ctx, args.nodeId);
+    if (!node || (node.data.type !== "image" && node.data.type !== "pdf")) return null;
     return await ctx.storage.getUrl(node.data.storageId);
   },
 });
@@ -142,8 +142,8 @@ export const url = userQuery({
 export const previewUrl = userQuery({
   args: { nodeId: v.id("nodes") },
   handler: async (ctx, args) => {
-    const { node } = await requireNode(ctx, args.nodeId);
-    if (node.data.type !== "pdf" || !node.data.previewStorageId) return null;
+    const node = await findNode(ctx, args.nodeId);
+    if (!node || node.data.type !== "pdf" || !node.data.previewStorageId) return null;
     return await ctx.storage.getUrl(node.data.previewStorageId);
   },
 });

@@ -43,6 +43,19 @@ export async function requireNode(
   return { node, project: await requireProject(ctx, node.projectId) };
 }
 
+/**
+ * A node to read, or null if it's been deleted. For queries a node's open
+ * view subscribes to: deleting the node reruns them once before the view
+ * unsubscribes, and that run should come back empty, not fail. Someone
+ * else's node is still NOT_FOUND.
+ */
+export async function findNode(ctx: AccessCtx, nodeId: Id<"nodes">): Promise<Doc<"nodes"> | null> {
+  const node = await ctx.db.get(nodeId);
+  if (!node) return null;
+  await requireProject(ctx, node.projectId);
+  return node.deletedAt === undefined ? node : null;
+}
+
 export async function requireEdge(
   ctx: AccessCtx,
   edgeId: Id<"edges">,
