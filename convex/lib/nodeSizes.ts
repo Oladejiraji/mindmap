@@ -11,4 +11,7 @@ export const DEFAULT_SIZES = {
   chat: { width: 360, height: 460 },
   document: { width: 360, height: 320 },
   group: { width: 200, height: 44 },
+  // An image's card is sized to the picture when it's added; this is the fallback.
+  image: { width: 320, height: 260 },
+  pdf: { width: 280, height: 150 },
 } as const satisfies Record<string, NodeSize>;

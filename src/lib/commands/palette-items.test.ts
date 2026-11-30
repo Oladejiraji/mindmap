@@ -6,7 +6,7 @@ import type { Command } from "./types";
 const command = (title: string): Command => ({ id: title, title, run: () => {} });
 const COMMANDS = [command("Tidy up"), command("Download project")];
 const RECENT = Array.from({ length: 7 }, (_, i) => ({ _id: `p${i}` as Id<"projects">, name: `Project ${i}` }));
-const node = (id: string, type: "chat" | "document" | "group", title: string) =>
+const node = (id: string, type: SearchResults["nodes"][number]["type"], title: string) =>
   ({ _id: id, projectId: "t1", type, title, project: "Pricing", snippet: null }) as SearchResults["nodes"][number];
 const FOUND: SearchResults = {
   nodes: [node("n1", "document", "Team plan"), node("n2", "chat", "Team seats"), node("n3", "group", "Team")],
@@ -44,6 +44,13 @@ describe("paletteGroups", () => {
       ["Actions", ["command:Tidy up", "command:Download project"]],
       ["Navigation", ["command:home"]],
     ]);
+  });
+
+  test("found images and PDFs show as Files, under All only", () => {
+    const search = { nodes: [node("i1", "image", "Team photo"), node("p1", "pdf", "Team brief")], projects: [] };
+    const args = { query: "team", commands: [], search, recentProjects: [] };
+    expect(shape(paletteGroups(args))).toEqual([["Files", ["node:i1", "node:p1"]]]);
+    expect(paletteGroups({ ...args, filter: "document" })).toEqual([]);
   });
 
   test("leaves out groups with nothing in them", () => {

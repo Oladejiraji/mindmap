@@ -49,5 +49,11 @@ async function entry(ctx: QueryCtx, node: Doc<"nodes">, members: Doc<"nodes">[])
     return { title: node.title, body: "", members: await Promise.all(sorted.map((m) => entry(ctx, m, []))) };
   }
   if (node.data.type === "document") return { title: node.title, body: (await documentOf(ctx, node._id))?.content ?? "" };
+  if (node.data.type === "image" || node.data.type === "pdf") {
+    // The file stays where it is; the export links to it.
+    const url = await ctx.storage.getUrl(node.data.storageId);
+    const link = url ? (node.data.type === "image" ? `![${node.title}](${url})` : `[${node.title}](${url})`) : "";
+    return { title: node.title, body: link };
+  }
   return { title: node.title, body: transcript(await chatTurns(ctx, node._id)) };
 }

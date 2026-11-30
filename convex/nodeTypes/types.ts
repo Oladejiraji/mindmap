@@ -16,6 +16,11 @@ export type NodeTypeDef = {
    * has none of its own (a group, whose members are read instead).
    */
   toContext: (ctx: QueryCtx, node: Doc<"nodes">) => Promise<string | null>;
+  /**
+   * A file the model reads as itself (an image, a PDF), beside its text:
+   * a URL it can fetch, and what kind of file it is. Only file types have one.
+   */
+  toFile?: (ctx: QueryCtx, node: Doc<"nodes">) => Promise<{ url: string; mediaType: string } | null>;
   /** Removes the type's own rows and stored files, when the node is deleted for good. */
   purge: (ctx: MutationCtx, node: Doc<"nodes">) => Promise<void>;
 };

@@ -36,6 +36,8 @@ export type UpstreamNode = {
   body: string;
   /** A document's version as read, for edits made against it. */
   version?: number;
+  /** An image or PDF, which the model reads as itself: where to fetch it, and its type. */
+  file?: { url: string; mediaType: string };
 };
 
 export type Turn = {
@@ -60,6 +62,8 @@ export type PromptContext = {
 export type ModelInput = {
   /** The instructions and the upstream nodes: changes least, so it's cached. */
   system: string;
+  /** Upstream images and PDFs, sent as themselves before the thread (the system prompt only takes text). */
+  files: { handle: string; title: string; type: string; url: string; mediaType: string }[];
   /** The thread, oldest first. Only grows, so it's cached too. */
   messages: { role: "user" | "assistant"; content: string }[];
   /** What changes between replies, sent after the thread. */
@@ -71,12 +75,14 @@ const MAX_UPSTREAM = 100;
 const MAX_UPSTREAM_CHARS = 400_000;
 /** The most of one node that's read. */
 const MAX_NODE_CHARS = 100_000;
+/** How many images and PDFs are read, nearest first. */
+const MAX_FILES = 20;
 /** How far the walk goes before giving up (nodes visited, not read). */
 const MAX_WALK = 2000;
 const MAX_SUGGESTIONS = 500;
 
 const INSTRUCTIONS = `You are a thinking partner on the user's canvas, replying in one of its chats.
-The nodes in <upstream> are connected into this chat, directly or through other nodes, farthest first: documents the user wrote or collected, and other chats' conversations. They are what the user chose to give you. Treat them as the material this conversation is about, and build on them rather than repeating them. Each has an id (n1, n2…). You are "this".
+The nodes in <upstream> are connected into this chat, directly or through other nodes, farthest first: documents the user wrote or collected, images and PDFs (attached at the start of the conversation, each labelled with its id), and other chats' conversations. They are what the user chose to give you. Treat them as the material this conversation is about, and build on them rather than repeating them. Each has an id (n1, n2…). You are "this".
 If <upstream> is missing, nothing is connected to this chat yet: you have only the conversation.
 Never use emojis.
 
@@ -151,16 +157,26 @@ export async function buildPromptContext(ctx: QueryCtx, nodeId: Id<"nodes">): Pr
   // Nearest first: when it doesn't all fit, the farthest go.
   const read: Omit<UpstreamNode, "handle">[] = [];
   let chars = 0;
+  let files = 0;
   let leftOut = 0;
   for (const upstream of await walkUpstream(ctx, nodeId)) {
-    const body = await nodeType(upstream).toContext(ctx, upstream);
+    const type = nodeType(upstream);
+    const body = await type.toContext(ctx, upstream);
     if (body === null) continue;
+    const file = type.toFile ? await type.toFile(ctx, upstream) : null;
+    // A file type whose file is gone has nothing to read.
+    if (type.toFile && !file) continue;
     const clipped = body.slice(0, MAX_NODE_CHARS);
-    if (read.length >= MAX_UPSTREAM || chars + clipped.length > MAX_UPSTREAM_CHARS) {
+    if (
+      read.length >= MAX_UPSTREAM ||
+      chars + clipped.length > MAX_UPSTREAM_CHARS ||
+      (file && files >= MAX_FILES)
+    ) {
       leftOut++;
       continue;
     }
     chars += clipped.length;
+    if (file) files++;
     const version = upstream.data.type === "document" ? (await documentOf(ctx, upstream._id))?.version : undefined;
     read.push({
       nodeId: upstream._id,
@@ -168,6 +184,7 @@ export async function buildPromptContext(ctx: QueryCtx, nodeId: Id<"nodes">): Pr
       title: upstream.title,
       body: clipped,
       ...(version !== undefined && { version }),
+      ...(file && { file }),
     });
   }
   const upstream = read.reverse().map((n, i) => ({ handle: `n${i + 1}`, ...n }));
@@ -243,6 +260,9 @@ export function toModelInput(context: PromptContext): ModelInput {
 
   return {
     system: system.join("\n\n"),
+    files: context.upstream.flatMap((node) =>
+      node.file ? [{ handle: node.handle, title: node.title, type: node.type, ...node.file }] : [],
+    ),
     messages: mergeTurns(
       context.messages.map((turn) => ({
         role: turn.role,
@@ -254,8 +274,9 @@ export function toModelInput(context: PromptContext): ModelInput {
 }
 
 function upstreamTag(node: UpstreamNode): string {
-  const body =
-    node.type === "document"
+  const body = node.file
+    ? `(attached at the start of the conversation, labelled ${node.handle})`
+    : node.type === "document"
       ? splitBlocks(node.body)
           .map((block, i) => `<block n="${i + 1}">\n${block}\n</block>`)
           .join("\n")

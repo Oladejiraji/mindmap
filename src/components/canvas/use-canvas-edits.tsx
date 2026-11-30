@@ -28,6 +28,8 @@ export function useCanvasEdits(projectId: Id<"projects">) {
   const [stack] = useState(() => new UndoStack());
   const createNode = useMutation(api.nodes.create);
   const importNodes = useMutation(api.nodes.importDocuments);
+  const generateUploadUrl = useMutation(api.files.generateUploadUrl);
+  const addFileNodes = useMutation(api.files.addFiles);
   const moveNodes = useMutation(api.nodes.move);
   const resizeNode = useMutation(api.nodes.resize);
   const removeNodes = useMutation(api.nodes.remove);
@@ -85,6 +87,38 @@ export function useCanvasEdits(projectId: Id<"projects">) {
           redo: () => restoreNodes({ nodeIds }),
         });
         return nodeIds;
+      },
+
+      /**
+       * Uploads images and PDFs straight to storage, then makes a node for
+       * each; one undo step for them all. A toast shows while they upload.
+       */
+      addFiles: async (files: { file: File; title: string; position: Position; size?: Size }[]) => {
+        if (files.length === 0) return;
+        const uploading = toast.loading(files.length === 1 ? `Uploading ${files[0].title}…` : `Uploading ${files.length} files…`);
+        try {
+          const uploaded = await Promise.all(
+            files.map(async ({ file, title, position, size }) => {
+              const url = await generateUploadUrl();
+              const response = await fetch(url, { method: "POST", headers: { "Content-Type": file.type }, body: file });
+              if (!response.ok) throw new Error(`Couldn't upload ${file.name}`);
+              const { storageId } = (await response.json()) as { storageId: Id<"_storage"> };
+              return { storageId, title, position, ...(size && { size }) };
+            }),
+          );
+          const nodeIds = await addFileNodes({ projectId, files: uploaded });
+          stack.push({
+            label: "add those files",
+            undo: () => removeNodes({ nodeIds }),
+            redo: () => restoreNodes({ nodeIds }),
+          });
+          return nodeIds;
+        } catch (err) {
+          handleError(err, "Couldn't add those files");
+          return undefined;
+        } finally {
+          toast.dismiss(uploading);
+        }
       },
 
       /** Deletes nodes (a group with its members) and connections, with a Restore toast. */
@@ -213,6 +247,8 @@ export function useCanvasEdits(projectId: Id<"projects">) {
     projectId,
     createNode,
     importNodes,
+    generateUploadUrl,
+    addFileNodes,
     moveNodes,
     resizeNode,
     removeNodes,

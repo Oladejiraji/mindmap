@@ -11,7 +11,7 @@ import type { Command, CommandGroup } from "./types";
  * typing: the commands that match, then the chats, documents, groups and
  * projects the search found. When nothing matches at all, it offers to
  * start a project with what you typed. Each filter keeps one kind of
- * thing; groups (the canvas kind) show under All only.
+ * thing; groups (the canvas kind) and files (images, PDFs) show under All only.
  */
 
 export type SearchResults = FunctionReturnType<typeof api.search.search>;
@@ -96,6 +96,7 @@ export function paletteGroups({
     { label: "Chats", filter: "chat", items: ofType(found, "chat") },
     { label: "Documents", filter: "document", items: ofType(found, "document") },
     { label: "Groups", filter: null, items: ofType(found, "group") },
+    { label: "Files", filter: null, items: [...ofType(found, "image"), ...ofType(found, "pdf")] },
     { label: "Projects", filter: "project", items: (search?.projects ?? []).map(project) },
   ];
   // Only once the search has answered: otherwise it would flash up while

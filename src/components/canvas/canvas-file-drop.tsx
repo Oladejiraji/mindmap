@@ -1,8 +1,10 @@
 "use client";
 
-import { useState, type DragEvent } from "react";
+import { useEffect, useRef, useState, type DragEvent } from "react";
 import { FileUp } from "lucide-react";
-import { MAX_DROPPED, sortDropped, titleFromFileName } from "@/lib/dropped-files";
+import type { FileKind } from "@convex-lib/files";
+import { IMAGE_TYPES, PDF_TYPE } from "@convex-lib/files";
+import { imageCardSize, MAX_DROPPED, sortDropped, titleFromFileName } from "@/lib/dropped-files";
 import { showError } from "@/lib/toast";
 import {
   AlertDialog,
@@ -16,25 +18,87 @@ import {
 import { RenderIf } from "@/components/shared/render-if";
 
 type Point = { x: number; y: number };
+type Size = { width: number; height: number };
 export type DroppedDocument = { title: string; content: string };
+export type DroppedMedia = { file: File; kind: FileKind; title: string; size?: Size };
+
+/** What the file picker accepts. */
+const ACCEPT = [".md", ".markdown", "text/markdown", ...IMAGE_TYPES, PDF_TYPE].join(",");
 
 /*
- * Dropping files on the canvas. Markdown files become documents where
- * they're dropped; any other file is listed in a dialog saying so. While
+ * Files onto the canvas: dropped, pasted, or picked from the right-click
+ * menu. Markdown files become documents; images and PDFs become file
+ * nodes, all where they were dropped (pasted and picked: at the pointer).
+ * Any other file, or one too big, is listed in a dialog saying why. While
  * files are dragged over, the canvas shows where they'll go.
  */
 export function useCanvasFileDrop({
   enabled,
-  onDocuments,
+  pointer,
+  onFiles,
 }: {
-  /** False under a node in focus: the drop is caught (so the browser doesn't open the file) and ignored. */
+  /** False under a node in focus: a drop is caught (so the browser doesn't open the file) and ignored. */
   enabled: boolean;
-  /** Adds the documents, the first with its header at a point on screen. */
-  onDocuments: (documents: DroppedDocument[], at: Point) => void;
+  /** Where pasted and picked files go: the pointer, or the middle of the canvas. */
+  pointer: () => Point | null;
+  /** Adds them, the first with its header at a point on screen. */
+  onFiles: (files: { documents: DroppedDocument[]; media: DroppedMedia[] }, at: Point) => void;
 }) {
   const [dragging, setDragging] = useState(false);
-  // The files it couldn't take, for the dialog.
-  const [refused, setRefused] = useState<string[]>([]);
+  // The files it couldn't take, and why, for the dialog.
+  const [refused, setRefused] = useState<{ name: string; reason: string }[]>([]);
+  const pickerRef = useRef<HTMLInputElement>(null);
+  const pickAt = useRef<Point | null>(null);
+
+  const take = async (list: File[], at: Point) => {
+    const { markdown, media, refused: rejected } = sortDropped(list);
+    if (rejected.length) setRefused(rejected);
+    const count = markdown.length + media.length;
+    if (count === 0) return;
+    if (count > MAX_DROPPED) showError(`Added the first ${MAX_DROPPED}: that's the most one drop can add.`);
+    const keptMarkdown = markdown.slice(0, MAX_DROPPED);
+    const keptMedia = media.slice(0, Math.max(0, MAX_DROPPED - keptMarkdown.length));
+    try {
+      const [texts, sizes] = await Promise.all([
+        Promise.all(keptMarkdown.map((f) => f.text())),
+        Promise.all(keptMedia.map(({ file, kind }) => (kind === "image" ? imageSize(file) : undefined))),
+      ]);
+      onFiles(
+        {
+          documents: keptMarkdown.map((f, i) => ({ title: titleFromFileName(f.name), content: texts[i] })),
+          media: keptMedia.map(({ file, kind }, i) => ({
+            file,
+            kind,
+            title: titleFromFileName(file.name) || (kind === "image" ? "Pasted image" : "Untitled"),
+            ...(sizes[i] && { size: sizes[i] }),
+          })),
+        },
+        at,
+      );
+    } catch (err) {
+      showError(err, "Couldn't read those files");
+    }
+  };
+  // The latest `take`, for the paste listener added once.
+  const takeRef = useRef(take);
+  useEffect(() => {
+    takeRef.current = take;
+  });
+
+  // Pasting an image or file onto the canvas (not into a field) adds it at the pointer.
+  useEffect(() => {
+    if (!enabled) return;
+    const onPaste = (e: ClipboardEvent) => {
+      if (isTyping(e.target)) return;
+      const files = [...(e.clipboardData?.files ?? [])];
+      if (files.length === 0) return;
+      e.preventDefault();
+      const at = pointer();
+      if (at) void takeRef.current(files, at);
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, [enabled, pointer]);
 
   const hasFiles = (e: DragEvent) => e.dataTransfer.types.includes("Files");
 
@@ -49,62 +113,82 @@ export function useCanvasFileDrop({
       // Only when leaving the canvas, not moving between its children.
       if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
     },
-    onDrop: async (e: DragEvent) => {
+    onDrop: (e: DragEvent) => {
       if (!hasFiles(e)) return;
       e.preventDefault();
       setDragging(false);
-      if (!enabled) return;
-      const at = { x: e.clientX, y: e.clientY };
-      const { markdown, other } = sortDropped([...e.dataTransfer.files]);
-      if (other.length) setRefused(other.map((f) => f.name));
-      if (!markdown.length) return;
-      if (markdown.length > MAX_DROPPED) showError(`Added the first ${MAX_DROPPED}: that's the most one drop can add.`);
-      const taken = markdown.slice(0, MAX_DROPPED);
-      try {
-        const texts = await Promise.all(taken.map((f) => f.text()));
-        onDocuments(
-          taken.map((f, i) => ({ title: titleFromFileName(f.name), content: texts[i] })),
-          at,
-        );
-      } catch (err) {
-        showError(err, "Couldn't read those files");
-      }
+      if (enabled) void take([...e.dataTransfer.files], { x: e.clientX, y: e.clientY });
     },
   };
 
-  const overlay = (
-    <RenderIf condition={dragging}>
-      <div className="pointer-events-none absolute inset-2 z-40 flex items-center justify-center rounded-[20px] border-2 border-dashed border-primary/40 bg-primary/4 motion-safe:animate-in motion-safe:fade-in-0">
-        <p className="flex items-center gap-2 rounded-xl bg-surface-modal px-3 py-2 text-body-sm text-fg-secondary shadow-default">
-          <FileUp className="size-4 text-fg-tertiary" />
-          Drop markdown files to add them as documents
-        </p>
-      </div>
-    </RenderIf>
+  /** Opens the file picker; what's picked lands at `at`. */
+  const pick = (at: Point) => {
+    pickAt.current = at;
+    pickerRef.current?.click();
+  };
+
+  const elements = (
+    <>
+      <input
+        ref={pickerRef}
+        type="file"
+        multiple
+        accept={ACCEPT}
+        hidden
+        onChange={(e) => {
+          const files = [...(e.target.files ?? [])];
+          // Cleared, so picking the same file again still fires.
+          e.target.value = "";
+          const at = pickAt.current ?? pointer();
+          if (files.length && at) void take(files, at);
+        }}
+      />
+      <RenderIf condition={dragging}>
+        <div className="pointer-events-none absolute inset-2 z-40 flex items-center justify-center rounded-[20px] border-2 border-dashed border-primary/40 bg-primary/4 motion-safe:animate-in motion-safe:fade-in-0">
+          <p className="flex items-center gap-2 rounded-xl bg-surface-modal px-3 py-2 text-body-sm text-fg-secondary shadow-default">
+            <FileUp className="size-4 text-fg-tertiary" />
+            Drop markdown, images or PDFs to add them
+          </p>
+        </div>
+      </RenderIf>
+      <AlertDialog open={refused.length > 0} onOpenChange={(open) => !open && setRefused([])}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{refused.length === 1 ? "A file wasn't added" : "Some files weren't added"}</AlertDialogTitle>
+            <AlertDialogDescription>Markdown files, images (PNG, JPEG, GIF, WebP) and PDFs can be added.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <ul className="flex max-h-48 flex-col gap-2 overflow-y-auto">
+            {refused.map(({ name, reason }, i) => (
+              <li key={`${name}-${i}`} className="flex flex-col">
+                <span className="truncate text-body-sm text-fg-primary">{name}</span>
+                <span className="text-caption-lg text-fg-tertiary">{reason}</span>
+              </li>
+            ))}
+          </ul>
+          <AlertDialogFooter>
+            <AlertDialogAction onClick={() => setRefused([])}>OK</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
   );
 
-  const dialog = (
-    <AlertDialog open={refused.length > 0} onOpenChange={(open) => !open && setRefused([])}>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>Only markdown files for now</AlertDialogTitle>
-          <AlertDialogDescription>
-            {refused.length === 1 ? "This file wasn't added:" : "These files weren't added:"}
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <ul className="flex max-h-40 flex-col gap-1 overflow-y-auto text-body-sm text-fg-primary">
-          {refused.map((name, i) => (
-            <li key={`${name}-${i}`} className="truncate">
-              {name}
-            </li>
-          ))}
-        </ul>
-        <AlertDialogFooter>
-          <AlertDialogAction onClick={() => setRefused([])}>OK</AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
-  );
+  return { handlers, pick, elements };
+}
 
-  return { handlers, overlay, dialog };
+/** An image's card size, from its pixels; undefined if it can't be read (the type's default is used). */
+async function imageSize(file: File): Promise<Size | undefined> {
+  try {
+    const bitmap = await createImageBitmap(file);
+    const size = imageCardSize({ width: bitmap.width, height: bitmap.height });
+    bitmap.close();
+    return size;
+  } catch {
+    return undefined;
+  }
+}
+
+function isTyping(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
 }

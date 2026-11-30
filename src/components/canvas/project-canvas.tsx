@@ -239,12 +239,31 @@ function Canvas({ projectId }: { projectId: Id<"projects"> }) {
     suggestionNodeIds: previews.waiting,
   });
 
-  // Dropped markdown files become documents, in a row from where they fell.
+  // Where pasted and picked files go: the pointer if it's over the canvas, else its middle.
+  const pointerOrMiddle = useCallback(() => {
+    const pane = paneRef.current?.getBoundingClientRect();
+    return pointerRef.current ?? (pane ? { x: pane.x + pane.width / 2, y: pane.y + pane.height / 2 } : null);
+  }, []);
+
+  // Dropped, pasted or picked files become documents and file nodes, in a
+  // row from where they landed: the documents first, then the rest.
   const fileDrop = useCanvasFileDrop({
     enabled: !focused,
-    onDocuments: (documents, at) => {
-      const positions = dropPositions(documents.length, screenToFlowPosition(at), NODE_META.document.defaultSize.width);
-      void edits.importDocuments(documents.map((doc, i) => ({ ...doc, position: positions[i] })));
+    pointer: pointerOrMiddle,
+    onFiles: ({ documents, media }, at) => {
+      const widths = [
+        ...documents.map(() => NODE_META.document.defaultSize.width),
+        ...media.map((m) => (m.size ?? NODE_META[m.kind].defaultSize).width),
+      ];
+      const positions = dropPositions(widths, screenToFlowPosition(at));
+      if (documents.length) {
+        void edits.importDocuments(documents.map((doc, i) => ({ ...doc, position: positions[i] })));
+      }
+      if (media.length) {
+        void edits.addFiles(
+          media.map((m, i) => ({ file: m.file, title: m.title, size: m.size, position: positions[documents.length + i] })),
+        );
+      }
     },
   });
 
@@ -324,13 +343,12 @@ function Canvas({ projectId }: { projectId: Id<"projects"> }) {
       {...fileDrop.handlers}
       className="@container relative h-full w-full overflow-hidden"
     >
-      {fileDrop.overlay}
-      {fileDrop.dialog}
+      {fileDrop.elements}
       <CanvasActionsProvider value={actions}>
         <DocumentPreviewsProvider value={previews.documents}>
           {/* The canvas stays mounted under a node in focus, so zoom and pan survive. */}
           <div inert={!!focused} className="absolute inset-0">
-            <CanvasContextMenu onAdd={addNode} onTidy={tidy} onZoomToFit={zoomToFit}>
+            <CanvasContextMenu onAdd={addNode} onAddFile={fileDrop.pick} onTidy={tidy} onZoomToFit={zoomToFit}>
               <ReactFlow<CanvasNode>
                 nodes={allNodes}
                 edges={allEdges}

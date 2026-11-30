@@ -1,5 +1,12 @@
 import { anthropic } from "@ai-sdk/anthropic";
-import { generateText, parsePartialJson, streamText, type LanguageModelUsage, type ModelMessage } from "ai";
+import {
+  generateText,
+  parsePartialJson,
+  streamText,
+  type LanguageModelUsage,
+  type ModelMessage,
+  type UserContent,
+} from "ai";
 import type { ActionCtx } from "../_generated/server";
 import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
@@ -95,13 +102,15 @@ export async function streamAssistantResponse(
 const CACHE = { anthropic: { cacheControl: { type: "ephemeral" as const } } };
 
 /**
- * The prompt as messages, with two cache points: after the instructions
- * and upstream nodes, and after the thread. What changes between replies
+ * The prompt as messages, with up to three cache points: after the
+ * instructions and upstream nodes, after the upstream images and PDFs (a
+ * message of their own, each labelled with its id, since the system
+ * prompt only takes text), and after the thread. What changes between replies
  * (`current`) goes after the second, at the end of the user's latest
  * message, so the thread before it is read from the cache. The next reply
  * finds that cache, since its thread starts with the same turns.
  */
-export function cachedMessages({ system, messages, current }: ModelInput): ModelMessage[] {
+export function cachedMessages({ system, files, messages, current }: ModelInput): ModelMessage[] {
   const history: ModelMessage[] = messages.map((m) => ({ role: m.role, content: m.content }));
   const last = messages.at(-1);
   // The latest turn is the user's message being answered.
@@ -110,8 +119,19 @@ export function cachedMessages({ system, messages, current }: ModelInput): Model
     ...(last?.role === "user" ? [{ type: "text" as const, text: last.content, providerOptions: CACHE }] : []),
     ...(current ? [{ type: "text" as const, text: current }] : []),
   ];
+  const attached: UserContent = files.flatMap((file, i) => {
+    const last = i === files.length - 1;
+    const label = { type: "text" as const, text: `${file.handle}: ${file.type} "${file.title}"` };
+    const url = new URL(file.url);
+    const part =
+      file.type === "image"
+        ? { type: "image" as const, image: url, mediaType: file.mediaType }
+        : { type: "file" as const, data: url, mediaType: file.mediaType, filename: file.title };
+    return [label, last ? { ...part, providerOptions: CACHE } : part];
+  });
   return [
     { role: "system", content: system, providerOptions: CACHE },
+    ...(attached.length > 0 ? [{ role: "user" as const, content: attached }] : []),
     ...history,
     ...(latest.length > 0 ? [{ role: "user" as const, content: latest }] : []),
   ];
