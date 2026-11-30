@@ -24,7 +24,7 @@ export function NodeComposer({
   ...inputProps
 }: { nodeId: Id<"nodes">; projectId: Id<"projects"> } & Omit<
   ChatInputProps,
-  "onSend" | "busy" | "onStop" | "attachments" | "onAttach" | "onRemoveAttachment" | "onOpenAttachment" | "attachmentsBusy"
+  "onSend" | "busy" | "onStop" | "attachments" | "onAttach" | "onAttachLink" | "onRemoveAttachment" | "onOpenAttachment" | "attachmentsBusy"
 >) {
   const router = useRouter();
   const { data: messages } = useAuthedConvexQuery(api.messages.listByNode, { nodeId });
@@ -59,6 +59,7 @@ export function NodeComposer({
         attachments={files.tiles}
         attachmentsBusy={files.busy}
         onAttach={(list) => void files.attach(list)}
+          onAttachLink={files.attachLink}
         onRemoveAttachment={files.remove}
         onOpenAttachment={(key) => {
           const attached = files.nodeOf(key);

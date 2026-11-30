@@ -21,7 +21,7 @@ import { useReducedMotion } from "motion/react";
 import { useMutation } from "convex/react";
 import type { Id } from "@convex/dataModel";
 import { api } from "@convex/api";
-import { NODE_META } from "@/components/nodes/meta";
+import { NODE_META, nodeMeta } from "@/components/nodes/meta";
 import { RenderIf } from "@/components/shared/render-if";
 import { upstreamEdges } from "@/lib/graph";
 import { handleError } from "@/lib/handle-error";
@@ -104,6 +104,13 @@ function Canvas({ projectId }: { projectId: Id<"projects"> }) {
   const actions = useMemo<CanvasActions>(
     () => ({
       focus: (nodeId) => {
+        // A node that lives elsewhere (a linked doc) opens there instead.
+        const node = byId.get(nodeId);
+        const elsewhere = node && nodeMeta(node).opensAt?.(node);
+        if (elsewhere) {
+          window.open(elsewhere.url, "_blank", "noopener,noreferrer");
+          return;
+        }
         focusedHereRef.current = true;
         router.push(routes.focus(projectId, nodeId));
       },
@@ -272,6 +279,7 @@ function Canvas({ projectId }: { projectId: Id<"projects"> }) {
         );
       }
     },
+    onLink: (url, at) => void edits.addLinkedDoc(url, screenToFlowPosition(at)),
   });
 
   const leaveFocus = useCallback(() => {

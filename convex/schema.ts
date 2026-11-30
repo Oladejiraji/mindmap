@@ -179,6 +179,21 @@ export default defineSchema({
     .index("by_nodeId", ["nodeId"])
     .searchIndex("search_content", { searchField: "content", filterFields: ["userId"] }),
 
+  /**
+   * A linked doc's latest copy (a Google Doc…). Read-only: only fetching
+   * writes it (linkedDocs.ts). Where it's from is on its node.
+   */
+  linkedDocs: defineTable({
+    projectId: v.id("projects"),
+    nodeId: v.id("nodes"),
+    /** Markdown. */
+    content: v.string(),
+    /** When it was last fetched; 0 before the first. */
+    fetchedAt: v.number(),
+    /** Why the last fetch failed, if it did. The copy from before stays. */
+    problem: v.optional(v.string()),
+  }).index("by_nodeId", ["nodeId"]),
+
   /** A node's AI thread. Any node type can have one; a chat node's card is its thread. */
   chats: defineTable({
     projectId: v.id("projects"),

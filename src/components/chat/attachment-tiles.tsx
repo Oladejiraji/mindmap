@@ -3,6 +3,8 @@
 import type { ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { FileText, X } from "lucide-react";
+import { PROVIDERS, type ProviderName } from "@convex-lib/integrations";
+import { PROVIDER_ICONS } from "@/components/integrations/provider-icons";
 import { NODE_META } from "@/components/nodes/meta";
 import { Spinner } from "@/components/ui/spinner";
 import { Tip } from "@/components/ui/tooltip";
@@ -12,20 +14,23 @@ import { cn } from "@/lib/utils";
 /*
  * Files attached to a message, as tiles: an image as itself, a PDF as its
  * first page with its page count, a markdown file as a card with its name
- * and first lines fading out. In the composer they spring in, show a
+ * and first lines fading out, a linked doc as its provider's mark beside
+ * its title. In the composer they spring in, show a
  * spinner while they upload, and have × on hover; on a sent message they
  * open their node. After the tiles in rndr-ai-demo's composer.
  */
 
 export type TileData = {
   key: string;
-  kind: "image" | "pdf" | "document";
+  kind: "image" | "pdf" | "document" | "linkedDoc";
   title: string;
   /** The picture to show: the image, or a PDF's first page. */
   thumbnail?: string;
   /** A document's first lines. */
   excerpt?: string;
   pageCount?: number;
+  /** Where a linked doc is from. */
+  provider?: ProviderName;
   /** Still uploading: a spinner over it, and it can't be opened. */
   busy?: boolean;
 };
@@ -99,11 +104,24 @@ function Tile({
   onOpen?: (key: string) => void;
 }) {
   const small = size === "small";
-  const box = tile.kind === "document" ? (small ? "h-14 w-40" : "h-20 w-50") : small ? "size-14" : "size-20";
+  const box =
+    tile.kind === "linkedDoc"
+      ? small
+        ? "h-12 max-w-60"
+        : "h-14 max-w-64"
+      : tile.kind === "document"
+        ? small
+          ? "h-14 w-40"
+          : "h-20 w-50"
+        : small
+          ? "size-14"
+          : "size-20";
   const openable = !!onOpen && !tile.busy;
 
   const body: ReactNode =
-    tile.kind === "document" ? (
+    tile.kind === "linkedDoc" ? (
+      <LinkCard tile={tile} small={small} />
+    ) : tile.kind === "document" ? (
       <DocumentCard tile={tile} small={small} />
     ) : tile.thumbnail ? (
       // eslint-disable-next-line @next/next/no-img-element -- a local or stored file; next/image needs known hosts and sizes
@@ -142,7 +160,7 @@ function Tile({
             {tile.pageCount} {tile.pageCount === 1 ? "page" : "pages"}
           </span>
         </RenderIf>
-        <RenderIf condition={!!tile.busy}>
+        <RenderIf condition={!!tile.busy && tile.kind !== "linkedDoc"}>
           <span className="absolute inset-0 flex items-center justify-center bg-background/50">
             <Spinner className="size-4" />
           </span>
@@ -162,6 +180,24 @@ function Tile({
         </RenderIf>
       </div>
     </Tip>
+  );
+}
+
+/** A linked doc: its provider's mark (a spinner while it's read), its title, and where it's from. */
+function LinkCard({ tile, small }: { tile: TileData; small: boolean }) {
+  const Icon = tile.provider ? PROVIDER_ICONS[tile.provider] : NODE_META.linkedDoc.icon;
+  return (
+    <div className="flex h-full items-center gap-2.5 py-2 pr-4 pl-2">
+      <span className={cn("flex shrink-0 items-center justify-center rounded-lg bg-background-2", small ? "size-8" : "size-10")}>
+        {tile.busy ? <Spinner className="size-4" /> : <Icon className={small ? "size-4" : "size-5"} />}
+      </span>
+      <span className="min-w-0">
+        <span className="block truncate text-body-sm font-medium text-fg-primary">{tile.title}</span>
+        <span className="block truncate text-caption-lg text-fg-tertiary">
+          {tile.provider ? PROVIDERS[tile.provider].label : NODE_META.linkedDoc.label}
+        </span>
+      </span>
+    </div>
   );
 }
 

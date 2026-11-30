@@ -2,7 +2,7 @@
 
 import { memo } from "react";
 import { NodeResizer, Position, type NodeProps } from "@xyflow/react";
-import { Maximize2 } from "lucide-react";
+import { ExternalLink, Maximize2 } from "lucide-react";
 import { CustomHandle } from "@/components/auth-canvas/custom-handle";
 import { RenderIf } from "@/components/shared/render-if";
 import { Kbd } from "@/components/ui/kbd";
@@ -30,6 +30,7 @@ export const NodeCard = memo(function NodeCard({ data: { node }, selected }: Nod
   const actions = useCanvasActions();
   const exports = useExport();
   const meta = nodeMeta(node);
+  const opensAt = meta.opensAt?.(node);
   const View = node.data.type === "group" ? null : NODE_VIEWS[node.data.type];
   const blue = node.data.type === "document";
 
@@ -63,21 +64,22 @@ export const NodeCard = memo(function NodeCard({ data: { node }, selected }: Nod
           />
         </div>
         <div className={cn("flex shrink-0 items-center gap-1 pl-2", blue ? "text-background/87" : "text-fg-secondary")}>
-          <Tip label={<>Focus <Kbd>↵</Kbd></>} side="top">
+          <Tip label={<>{opensAt?.label ?? "Focus"} <Kbd>↵</Kbd></>} side="top">
             <button
               type="button"
               onClick={() => actions.focus(node._id)}
-              aria-label={`Focus ${node.title}`}
+              aria-label={opensAt ? `${opensAt.label}: ${node.title}` : `Focus ${node.title}`}
               className={cn(
                 "nodrag flex size-5 cursor-pointer items-center justify-center rounded-md opacity-0 outline-none transition-opacity group-hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2",
                 blue ? "hover:bg-white/10 focus-visible:ring-white/30" : "hover:bg-background-4 focus-visible:ring-ring/50",
               )}
             >
-              <Maximize2 className="size-3" />
+              {opensAt ? <ExternalLink className="size-3" /> : <Maximize2 className="size-3" />}
             </button>
           </Tip>
           <NodeMenu
             onFocus={() => actions.focus(node._id)}
+            opensAtLabel={opensAt?.label}
             onCopy={() => void exports.copyNode(node._id)}
             onDownload={() => void exports.downloadNode(node._id, node.title)}
             onDelete={() => actions.remove([node._id])}

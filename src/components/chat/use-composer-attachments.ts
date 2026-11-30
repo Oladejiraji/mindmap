@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { useMutation } from "convex/react";
+import { useAction, useMutation } from "convex/react";
 import type { Id } from "@convex/dataModel";
 import { api } from "@convex/api";
+import { parseLink, PROVIDERS } from "@convex-lib/integrations";
 import { MAX_DROPPED } from "@/lib/dropped-files";
 import { mediaExtras, screenFiles, type MediaExtras, type Refused, type ScreenedFile } from "@/lib/prepare-files";
 import { uploadToStorage } from "@/lib/upload";
@@ -21,6 +22,9 @@ import type { TileData } from "./attachment-tiles";
  * page, before the project exists), files wait in the composer, ready,
  * and `commit` makes their nodes once the chat does.
  *
+ * A pasted link to a doc (a Google Doc…) is attached the same way, as a
+ * linked doc (linkedDocs.add), read when its node is made.
+ *
  * Removing a tile deletes its node, if it has one; sending keeps the nodes
  * and records them on the message.
  */
@@ -34,8 +38,10 @@ type Attachment = TileData & {
   objectUrls: string[];
 };
 
-/** What a file needs to become a node, read once it's attached. */
-type Prepared = { screened: ScreenedFile; content?: string; extras?: MediaExtras };
+/** What an attachment needs to become a node: a file, read once it's attached, or a doc's link. */
+type Prepared =
+  | { kind: "file"; screened: ScreenedFile; content?: string; extras?: MediaExtras }
+  | { kind: "link"; url: string };
 
 export function useComposerAttachments(target: Target | null) {
   const [attachments, setAttachments] = useState<Attachment[]>([]);
@@ -43,6 +49,7 @@ export function useComposerAttachments(target: Target | null) {
   const generateUploadUrl = useMutation(api.files.generateUploadUrl);
   const addFiles = useMutation(api.files.addFiles);
   const importDocuments = useMutation(api.nodes.importDocuments);
+  const addLinkedDoc = useAction(api.linkedDocs.add);
   const removeNodes = useMutation(api.nodes.remove);
   // Each tile's file, read and ready, by key.
   const preparedRef = useRef(new Map<string, Promise<Prepared>>());
@@ -72,20 +79,26 @@ export function useComposerAttachments(target: Target | null) {
     if (screened.kind === "document") {
       const content = await screened.file.text();
       update(key, { excerpt: content.slice(0, 200) });
-      return { screened, content };
+      return { kind: "file", screened, content };
     }
     const extras = await mediaExtras(screened.file, screened.kind);
     if (extras.preview) {
       const thumbnail = URL.createObjectURL(extras.preview);
       update(key, { thumbnail, pageCount: extras.pageCount, objectUrls: [thumbnail] });
     }
-    return { screened, extras };
+    return { kind: "file", screened, extras };
   };
 
-  /** Uploads a prepared file and makes its node, connected into the chat. */
-  const makeNode = async ({ screened: { file, kind, title }, content, extras = {} }: Prepared, to: Target) => {
+  /** Uploads a prepared file, or reads a linked doc, and makes its node, connected into the chat. */
+  const makeNode = async (key: string, prepared: Prepared, to: Target) => {
+    if (prepared.kind === "link") {
+      const added = await addLinkedDoc({ projectId: to.projectId, connectTo: to.chatId, url: prepared.url });
+      update(key, { title: added.title });
+      return added.nodeId;
+    }
+    const { screened: { file, kind, title }, content, extras = {} } = prepared;
     if (kind === "document") {
-      const [nodeId] = await importDocuments({ ...to, connectTo: to.chatId, documents: [{ title, content: content ?? "" }] });
+      const [nodeId] = await importDocuments({ projectId: to.projectId, connectTo: to.chatId, documents: [{ title, content: content ?? "" }] });
       return nodeId;
     }
     const upload = (blob: Blob) => uploadToStorage(() => generateUploadUrl(), blob);
@@ -114,7 +127,7 @@ export function useComposerAttachments(target: Target | null) {
     update(key, { busy: true });
     let nodeId: Id<"nodes">;
     try {
-      nodeId = await makeNode(await prepared, to);
+      nodeId = await makeNode(key, await prepared, to);
     } catch (err) {
       // The tile stays, ready to try again.
       update(key, { busy: false });
@@ -150,6 +163,29 @@ export function useComposerAttachments(target: Target | null) {
         showError(err, `Couldn't attach ${screened.title}`);
       });
     }
+  };
+
+  /** Attaches a pasted link to a doc. In the New project page, it's read when the message is sent. */
+  const attachLink = (url: string) => {
+    const link = parseLink(url);
+    if (!link) return;
+    if (attachments.length >= MAX_DROPPED) {
+      showError(`A message can have up to ${MAX_DROPPED} files.`);
+      return;
+    }
+    const key = crypto.randomUUID();
+    const title = PROVIDERS[link.provider].noun;
+    setAttachments((list) => [
+      ...list,
+      { key, kind: "linkedDoc", provider: link.provider, title, busy: !!target, objectUrls: [] },
+    ]);
+    preparedRef.current.set(key, Promise.resolve({ kind: "link", url }));
+    if (!target) return;
+    void nodeFor(key, target).catch((err: unknown) => {
+      removedRef.current.delete(key);
+      drop(key);
+      showError(err, "Couldn't attach that doc");
+    });
   };
 
   /**
@@ -190,6 +226,7 @@ export function useComposerAttachments(target: Target | null) {
     /** Which node a tile made, to open it. */
     nodeOf: (key: string) => attachments.find((a) => a.key === key)?.nodeId,
     attach,
+    attachLink,
     commit,
     remove,
     clear,

@@ -4,6 +4,7 @@ import { chatData, chatType } from "./chat";
 import { documentData, documentType } from "./document";
 import { groupData, groupType } from "./group";
 import { imageData, imageType } from "./image";
+import { linkedDocData, linkedDocType } from "./linkedDoc";
 import { pdfData, pdfType } from "./pdf";
 import type { NodeTypeDef } from "./types";
 
@@ -13,7 +14,7 @@ import type { NodeTypeDef } from "./types";
  * so adding a type means adding its module here and nothing else.
  */
 
-export const nodeDataValidator = v.union(chatData, documentData, groupData, imageData, pdfData);
+export const nodeDataValidator = v.union(chatData, documentData, groupData, imageData, linkedDocData, pdfData);
 export type NodeData = Infer<typeof nodeDataValidator>;
 export type NodeType = NodeData["type"];
 
@@ -22,6 +23,7 @@ const NODE_TYPES: Record<NodeType, NodeTypeDef> = {
   document: documentType,
   group: groupType,
   image: imageType,
+  linkedDoc: linkedDocType,
   pdf: pdfType,
 };
 

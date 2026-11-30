@@ -1,0 +1,37 @@
+import { v } from "convex/values";
+import { providerValidator } from "../lib/integrations";
+import type { NodeTypeDef } from "./types";
+
+/**
+ * A doc from somewhere else (a Google Doc…), read-only. Its latest copy,
+ * as markdown, is in `linkedDocs`, fetched when it's added and again
+ * before a reply reads it (linkedDocs.ts).
+ */
+export const linkedDocData = v.object({
+  type: v.literal("linkedDoc"),
+  provider: providerValidator,
+  /** Its id at the provider. */
+  externalId: v.string(),
+});
+
+export const linkedDocType: NodeTypeDef = {
+  receives: false,
+  create: async (ctx, node) => {
+    if (node.data.type !== "linkedDoc") return;
+    await ctx.db.insert("linkedDocs", { projectId: node.projectId, nodeId: node._id, content: "", fetchedAt: 0 });
+  },
+  toContext: async (ctx, node) => {
+    const copy = await ctx.db
+      .query("linkedDocs")
+      .withIndex("by_nodeId", (q) => q.eq("nodeId", node._id))
+      .unique();
+    return copy?.content.trim() ?? "";
+  },
+  purge: async (ctx, node) => {
+    const copy = await ctx.db
+      .query("linkedDocs")
+      .withIndex("by_nodeId", (q) => q.eq("nodeId", node._id))
+      .unique();
+    if (copy) await ctx.db.delete(copy._id);
+  },
+};

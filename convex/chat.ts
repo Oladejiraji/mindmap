@@ -9,6 +9,7 @@ import { maybeGenerateTitle, streamAssistantResponse } from "./lib/llm";
 import { countReply } from "./lib/replying";
 import { normalizeMessageContent, UNTITLED } from "./lib/validation";
 import { closeReply } from "./messages";
+import { refreshUpstream } from "./linkedDocs";
 
 /*
  * A node's AI thread. Sending is a mutation that saves the user's message,
@@ -102,6 +103,8 @@ export const respond = internalAction({
     titleFrom: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
+    // So the reply reads the latest of each linked doc.
+    await refreshUpstream(ctx, args.nodeId);
     await Promise.all([
       streamAssistantResponse(ctx, args.nodeId, args.messageId),
       args.titleFrom && maybeGenerateTitle(ctx, args.nodeId, args.titleFrom),

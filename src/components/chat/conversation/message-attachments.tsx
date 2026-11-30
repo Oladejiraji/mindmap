@@ -35,7 +35,7 @@ function MessageAttachment({ node }: { node: Doc<"nodes"> }) {
     type === "pdf" && node.data.previewStorageId ? { nodeId: node._id } : "skip",
   );
   const { data: document } = useAuthedConvexQuery(api.documents.get, type === "document" ? { nodeId: node._id } : "skip");
-  if (type !== "image" && type !== "pdf" && type !== "document") return null;
+  if (type !== "image" && type !== "pdf" && type !== "document" && type !== "linkedDoc") return null;
 
   const tile: TileData = {
     key: node._id,
@@ -43,6 +43,7 @@ function MessageAttachment({ node }: { node: Doc<"nodes"> }) {
     title: node.title,
     thumbnail: type === "image" ? (url ?? undefined) : type === "pdf" ? (previewUrl ?? undefined) : undefined,
     excerpt: document?.content.slice(0, 200),
+    provider: node.data.type === "linkedDoc" ? node.data.provider : undefined,
     pageCount: node.data.type === "pdf" ? node.data.pageCount : undefined,
   };
   return (

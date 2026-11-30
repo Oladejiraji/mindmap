@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useMutation } from "convex/react";
-import { Copy, Download, Group, Keyboard, Maximize, Maximize2, Redo2, Sparkles, Trash2, Undo2, Ungroup } from "lucide-react";
+import { Copy, Download, ExternalLink, Group, Keyboard, Maximize, Maximize2, Redo2, Sparkles, Trash2, Undo2, Ungroup } from "lucide-react";
 import type { Doc, Id } from "@convex/dataModel";
 import { api } from "@convex/api";
 import { useCommands } from "@/lib/commands/registry";
@@ -11,7 +11,7 @@ import { useExport } from "@/lib/export-markdown";
 import { handleError } from "@/lib/handle-error";
 import { routes } from "@/lib/routes";
 import { useAuthedConvexQuery } from "@/lib/use-authed-query";
-import { NODE_META } from "@/components/nodes/meta";
+import { NODE_META, nodeMeta } from "@/components/nodes/meta";
 import type { CanvasActions } from "./canvas-actions";
 
 /**
@@ -78,13 +78,14 @@ export function useCanvasCommands({
         { id: "group:delete", title: "Delete group and nodes", keywords: ["remove"], icon: <Trash2 />, run: () => actions.remove([node._id]) },
       ] satisfies Command[];
     }
+    const opensAt = nodeMeta(node).opensAt?.(node);
     return [
       {
         id: "node:focus",
-        title: `Focus “${node.title}”`,
+        title: opensAt ? `${opensAt.label}: “${node.title}”` : `Focus “${node.title}”`,
         group: "navigation",
         keywords: ["open", "full screen", "expand"],
-        icon: <Maximize2 />,
+        icon: opensAt ? <ExternalLink /> : <Maximize2 />,
         shortcut: "focus-node",
         run: () => actions.focus(node._id),
       },

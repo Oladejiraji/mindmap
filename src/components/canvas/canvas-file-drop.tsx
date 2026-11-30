@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import { FileUp } from "lucide-react";
 import type { FileKind } from "@convex-lib/files";
+import { parseLink } from "@convex-lib/integrations";
 import { FILE_ACCEPT, mediaExtras, screenFiles, type MediaExtras, type Refused } from "@/lib/prepare-files";
 import { MAX_DROPPED } from "@/lib/dropped-files";
 import { showError } from "@/lib/toast";
@@ -18,12 +19,14 @@ export type DroppedMedia = { file: File; kind: FileKind; title: string } & Media
  * menu. Markdown files become documents; images and PDFs become file
  * nodes, all where they were dropped (pasted and picked: at the pointer).
  * Any other file, or one too big, is listed in a dialog saying why. While
- * files are dragged over, the canvas shows where they'll go.
+ * files are dragged over, the canvas shows where they'll go. A pasted link
+ * to a doc a provider can read (a Google Doc…) becomes a linked doc.
  */
 export function useCanvasFileDrop({
   enabled,
   pointer,
   onFiles,
+  onLink,
 }: {
   /** False under a node in focus: a drop is caught (so the browser doesn't open the file) and ignored. */
   enabled: boolean;
@@ -31,6 +34,8 @@ export function useCanvasFileDrop({
   pointer: () => Point | null;
   /** Adds them, the first with its header at a point on screen. */
   onFiles: (files: { documents: DroppedDocument[]; media: DroppedMedia[] }, at: Point) => void;
+  /** Adds a linked doc from a pasted link, with its header at a point on screen. */
+  onLink: (url: string, at: Point) => void;
 }) {
   const [dragging, setDragging] = useState(false);
   // The files it couldn't take, and why, for the dialog.
@@ -60,20 +65,26 @@ export function useCanvasFileDrop({
   };
   // The latest `take`, for the paste listener added once.
   const takeRef = useRef(take);
+  const onLinkRef = useRef(onLink);
   useEffect(() => {
     takeRef.current = take;
+    onLinkRef.current = onLink;
   });
 
-  // Pasting an image or file onto the canvas (not into a field) adds it at the pointer.
+  // Pasting an image, a file or a doc's link onto the canvas (not into a field) adds it at the pointer.
   useEffect(() => {
     if (!enabled) return;
     const onPaste = (e: ClipboardEvent) => {
       if (isTyping(e.target)) return;
       const files = [...(e.clipboardData?.files ?? [])];
-      if (files.length === 0) return;
+      const text = e.clipboardData?.getData("text/plain") ?? "";
+      const link = files.length === 0 && parseLink(text) ? text.trim() : null;
+      if (files.length === 0 && !link) return;
       e.preventDefault();
       const at = pointer();
-      if (at) void takeRef.current(files, at);
+      if (!at) return;
+      if (link) onLinkRef.current(link, at);
+      else void takeRef.current(files, at);
     };
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);

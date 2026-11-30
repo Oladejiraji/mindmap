@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { useMutation } from "convex/react";
+import { useAction, useMutation } from "convex/react";
 import { toast } from "sonner";
 import type { Id } from "@convex/dataModel";
 import { api } from "@convex/api";
@@ -31,6 +31,7 @@ export function useCanvasEdits(projectId: Id<"projects">) {
   const importNodes = useMutation(api.nodes.importDocuments);
   const generateUploadUrl = useMutation(api.files.generateUploadUrl);
   const addFileNodes = useMutation(api.files.addFiles);
+  const addLinked = useAction(api.linkedDocs.add);
   const moveNodes = useMutation(api.nodes.move);
   const resizeNode = useMutation(api.nodes.resize);
   const removeNodes = useMutation(api.nodes.remove);
@@ -129,6 +130,25 @@ export function useCanvasEdits(projectId: Id<"projects">) {
           return undefined;
         } finally {
           toast.dismiss(uploading);
+        }
+      },
+
+      /** Adds a linked doc from a pasted link (a Google Doc…), once it's been read. A toast shows meanwhile. */
+      addLinkedDoc: async (url: string, position: Position) => {
+        const reading = toast.loading("Reading the doc…");
+        try {
+          const { nodeId } = await addLinked({ projectId, url, position });
+          stack.push({
+            label: "add that doc",
+            undo: () => removeNodes({ nodeIds: [nodeId] }),
+            redo: () => restoreNodes({ nodeIds: [nodeId] }),
+          });
+          return nodeId;
+        } catch (err) {
+          handleError(err, "Couldn't add that doc");
+          return undefined;
+        } finally {
+          toast.dismiss(reading);
         }
       },
 
@@ -260,6 +280,7 @@ export function useCanvasEdits(projectId: Id<"projects">) {
     importNodes,
     generateUploadUrl,
     addFileNodes,
+    addLinked,
     moveNodes,
     resizeNode,
     removeNodes,

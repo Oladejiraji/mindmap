@@ -84,7 +84,7 @@ const MAX_WALK = 2000;
 const MAX_SUGGESTIONS = 500;
 
 const INSTRUCTIONS = `You are a thinking partner on the user's canvas, replying in one of its chats.
-The nodes in <upstream> are connected into this chat, directly or through other nodes, farthest first: documents the user wrote or collected, images and PDFs (attached at the start of the conversation, each labelled with its id), and other chats' conversations. They are what the user chose to give you. Treat them as the material this conversation is about, and build on them rather than repeating them. Each has an id (n1, n2…). You are "this".
+The nodes in <upstream> are connected into this chat, directly or through other nodes, farthest first: documents the user wrote or collected, linked docs (read-only copies of pages elsewhere, like Google Docs), images and PDFs (attached at the start of the conversation, each labelled with its id), and other chats' conversations. They are what the user chose to give you. Treat them as the material this conversation is about, and build on them rather than repeating them. Each has an id (n1, n2…). You are "this".
 If <upstream> is missing, nothing is connected to this chat yet: you have only the conversation.
 Never use emojis.
 
@@ -93,7 +93,7 @@ You can suggest changes to the canvas with the ${PROPOSE_TOOL} tool: edits to do
 - Always reply in text first, even if it's one sentence saying what you're suggesting. Never call the tool without replying. Then call it at most once.
 
 Document edits:
-- Only documents in <upstream> can be edited. Change only the blocks that need it; prefer small, targeted edits over rewriting.
+- Only documents in <upstream> can be edited, not linked docs. To change a linked doc, suggest a new document with the new version. Change only the blocks that need it; prefer small, targeted edits over rewriting.
 - Block numbers refer to the document as shown. Write block content as markdown, without the <block> tags.
 
 New nodes and connections:
@@ -116,7 +116,7 @@ const LEFT_OUT = (n: number) =>
  * connections back from the node. A group stands for its members and ends
  * the walk there.
  */
-async function walkUpstream(ctx: QueryCtx, start: Id<"nodes">): Promise<Doc<"nodes">[]> {
+export async function walkUpstream(ctx: QueryCtx, start: Id<"nodes">): Promise<Doc<"nodes">[]> {
   const seen = new Set<Id<"nodes">>([start]);
   const found: Doc<"nodes">[] = [];
   let frontier: Id<"nodes">[] = [start];

@@ -14,4 +14,6 @@ export const DEFAULT_SIZES = {
   // An image's card is sized to the picture when it's added; this is the fallback.
   image: { width: 320, height: 260 },
   pdf: { width: 280, height: 150 },
+  // Page-shaped: the card shows the doc's first page.
+  linkedDoc: { width: 240, height: 360 },
 } as const satisfies Record<string, NodeSize>;
