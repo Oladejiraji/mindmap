@@ -1,11 +1,12 @@
 import type { ComponentType, SVGProps } from "react";
-import { FileSymlink, FileText, Image } from "lucide-react";
+import { FileSymlink, Image } from "lucide-react";
 import type { Doc } from "@convex/dataModel";
 import { PROVIDERS } from "@convex-lib/integrations";
 import { DEFAULT_SIZES, type NodeSize } from "@convex-lib/nodeSizes";
 import { ChatNodeIcon } from "@/components/icons/chat-node-icon";
 import { DocumentIcon } from "@/components/icons/document-icon";
 import { GridIcon } from "@/components/icons/grid-icon";
+import { PdfIcon } from "@/components/icons/pdf-icon";
 import { PROVIDER_ICONS } from "@/components/integrations/provider-icons";
 
 /*
@@ -39,7 +40,7 @@ export const NODE_META: Record<NodeType, NodeMeta> = {
   document: { label: "Document", icon: DocumentIcon, defaultSize: DEFAULT_SIZES.document, receives: false },
   group: { label: "Group", icon: GridIcon, defaultSize: DEFAULT_SIZES.group, receives: false },
   image: { label: "Image", icon: Image, defaultSize: DEFAULT_SIZES.image, receives: false },
-  pdf: { label: "PDF", icon: FileText, defaultSize: DEFAULT_SIZES.pdf, receives: false },
+  pdf: { label: "PDF", icon: PdfIcon, defaultSize: DEFAULT_SIZES.pdf, receives: false },
   linkedDoc: {
     label: "Linked doc",
     icon: FileSymlink,

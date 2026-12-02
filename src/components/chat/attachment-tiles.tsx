@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { FileText, X } from "lucide-react";
+import { X } from "lucide-react";
 import { PROVIDERS, type ProviderName } from "@convex-lib/integrations";
 import { PROVIDER_ICONS } from "@/components/integrations/provider-icons";
 import { NODE_META } from "@/components/nodes/meta";
@@ -128,7 +128,7 @@ function Tile({
       <img src={tile.thumbnail} alt={tile.title} draggable={false} className={cn("size-full", tile.kind === "pdf" ? "object-cover object-top" : "object-cover")} />
     ) : (
       <span className="flex size-full items-center justify-center bg-background-2 text-fg-tertiary">
-        {tile.kind === "pdf" ? <FileText className="size-5" strokeWidth={1.5} /> : <ImageIcon />}
+        {tile.kind === "pdf" ? <PdfMark /> : <ImageIcon />}
       </span>
     );
 
@@ -215,6 +215,11 @@ function DocumentCard({ tile, small }: { tile: TileData; small: boolean }) {
       </RenderIf>
     </div>
   );
+}
+
+function PdfMark() {
+  const Icon = NODE_META.pdf.icon;
+  return <Icon className="size-5" />;
 }
 
 function ImageIcon() {
