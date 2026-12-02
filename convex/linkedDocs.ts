@@ -189,13 +189,23 @@ async function copyOf(ctx: QueryCtx, nodeId: Id<"nodes">) {
     .unique();
 }
 
-/** Saves a fetch: the new copy, or, if it failed, why (keeping the copy from before). */
+/**
+ * Saves a fetch: the new copy, or, if it failed, why (keeping the copy
+ * from before). An unchanged copy only moves `fetchedAt`, so the search
+ * index and anything reading the text aren't woken for nothing.
+ */
 async function writeCopy(ctx: MutationCtx, nodeId: Id<"nodes">, result: Fetched) {
   const copy = await copyOf(ctx, nodeId);
   if (!copy) return;
   if (result.ok) {
-    await ctx.db.patch(copy._id, { content: result.content.slice(0, MAX_DOCUMENT), fetchedAt: Date.now(), problem: undefined });
+    const content = result.content.slice(0, MAX_DOCUMENT);
+    await ctx.db.patch(copy._id, {
+      ...(content !== copy.content && { content }),
+      fetchedAt: Date.now(),
+      problem: undefined,
+    });
   } else {
     await ctx.db.patch(copy._id, { problem: result.problem });
   }
 }
+

@@ -185,6 +185,8 @@ export default defineSchema({
    */
   linkedDocs: defineTable({
     projectId: v.id("projects"),
+    /** Who added it, for search (like `documents`). Access is decided by the project. */
+    userId: v.string(),
     nodeId: v.id("nodes"),
     /** Markdown. */
     content: v.string(),
@@ -192,7 +194,9 @@ export default defineSchema({
     fetchedAt: v.number(),
     /** Why the last fetch failed, if it did. The copy from before stays. */
     problem: v.optional(v.string()),
-  }).index("by_nodeId", ["nodeId"]),
+  })
+    .index("by_nodeId", ["nodeId"])
+    .searchIndex("search_content", { searchField: "content", filterFields: ["userId"] }),
 
   /** A node's AI thread. Any node type can have one; a chat node's card is its thread. */
   chats: defineTable({

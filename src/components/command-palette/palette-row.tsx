@@ -5,7 +5,7 @@ import { ChevronRight } from "lucide-react";
 import type { PaletteItem } from "@/lib/commands/palette-items";
 import { findShortcut, type Shortcut } from "@/lib/shortcuts";
 import { FolderPlusIcon } from "@/components/icons/folder-icons";
-import { NODE_META } from "@/components/nodes/meta";
+import { nodeMeta } from "@/components/nodes/meta";
 import { NodeTabIcon } from "@/components/icons/node-tab-icon";
 import { RenderIf } from "@/components/shared/render-if";
 import { ShortcutKeys } from "@/components/ui/shortcut-keys";
@@ -90,7 +90,7 @@ function describe(item: PaletteItem): {
       };
     }
     case "node": {
-      const Icon = NODE_META[item.node.type].icon;
+      const Icon = nodeMeta(item.node).icon;
       return {
         icon: <Icon />,
         title: item.node.title,

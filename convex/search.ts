@@ -9,8 +9,15 @@ const MAX_QUERY = 200;
 const MAX_NODES = 12;
 const MAX_PROJECTS = 5;
 
+/** The node types each palette kind covers: documents include linked docs; files are images and PDFs. */
+const KINDS = {
+  chat: ["chat"],
+  document: ["document", "linkedDoc"],
+  file: ["image", "pdf"],
+} as const satisfies Record<string, readonly Doc<"nodes">["data"]["type"][]>;
+
 /**
- * Finds your nodes (by title, or a document's text) and projects (by name)
+ * Finds your nodes (by title, or a document's or linked doc's text) and projects (by name)
  * as you type: the last word matches as a prefix. Title matches come
  * before document matches; with `projectId`, nodes in that project come
  * first. Search indexes filter by owner; each hit is then checked through
@@ -26,7 +33,7 @@ export const search = userQuery({
     const query = args.query.trim().slice(0, MAX_QUERY);
     if (!query) return { nodes: [], projects: [] };
 
-    const [byTitle, byContent, projects] = await Promise.all([
+    const [byTitle, byContent, byLinked, projects] = await Promise.all([
       ctx.db
         .query("nodes")
         .withSearchIndex("search_title", (q) => q.search("title", query).eq("userId", ctx.userId))
@@ -36,15 +43,19 @@ export const search = userQuery({
         .withSearchIndex("search_content", (q) => q.search("content", query).eq("userId", ctx.userId))
         .take(MAX_NODES),
       ctx.db
+        .query("linkedDocs")
+        .withSearchIndex("search_content", (q) => q.search("content", query).eq("userId", ctx.userId))
+        .take(MAX_NODES),
+      ctx.db
         .query("projects")
         .withSearchIndex("search_name", (q) => q.search("name", query).eq("userId", ctx.userId))
         .take(MAX_PROJECTS),
     ]);
 
-    // Title matches first, each node once, with its document's text when it has one.
+    // Title matches first, each node once, with its text when it has some.
     const hits = new Map<Id<"nodes">, { node: Doc<"nodes">; content?: string }>();
     for (const node of byTitle) hits.set(node._id, { node });
-    for (const document of byContent) {
+    for (const document of [...byContent, ...byLinked]) {
       const hit = hits.get(document.nodeId);
       if (hit) {
         hit.content = document.content;
@@ -67,7 +78,7 @@ export const search = userQuery({
     for (const { node, content } of hits.values()) {
       if (node.deletedAt !== undefined) continue;
       const project = await projectName(node.projectId);
-      if (project !== null) found.push({ node, content: content ?? (await documentText(ctx, node)), project });
+      if (project !== null) found.push({ node, content: content ?? (await bodyText(ctx, node)), project });
     }
     if (args.projectId) {
       const here = args.projectId;
@@ -79,6 +90,8 @@ export const search = userQuery({
         _id: node._id,
         projectId: node.projectId,
         type: node.data.type,
+        /** For its icon, which can depend on the node (a linked doc's provider). */
+        data: node.data,
         title: node.title,
         project,
         snippet: content?.trim() ? snippet(content, query) : null,
@@ -95,13 +108,13 @@ const RECENT_PROJECTS = 5;
 const NODES_PER_PROJECT = 200;
 
 /**
- * Your newest chats or documents, for the palette before you type: the
+ * Your newest chats, documents or files, for the palette before you type: the
  * project you're in first, then your most recently changed projects.
  * Newest first within each project. Same shape as a search's nodes.
  */
 export const recent = userQuery({
   args: {
-    type: v.union(v.literal("chat"), v.literal("document")),
+    kind: v.union(v.literal("chat"), v.literal("document"), v.literal("file")),
     /** The project you're in, listed first. */
     projectId: v.optional(v.id("projects")),
   },
@@ -117,6 +130,7 @@ export const recent = userQuery({
       RECENT_PROJECTS + (here ? 1 : 0),
     );
 
+    const types: readonly string[] = KINDS[args.kind];
     const found: { node: Doc<"nodes">; project: string }[] = [];
     for (const project of projects) {
       if (found.length >= MAX_RECENT) break;
@@ -126,7 +140,7 @@ export const recent = userQuery({
         .order("desc")
         .take(NODES_PER_PROJECT);
       for (const node of nodes) {
-        if (node.data.type === args.type) found.push({ node, project: project.name });
+        if (types.includes(node.data.type)) found.push({ node, project: project.name });
       }
     }
 
@@ -134,6 +148,7 @@ export const recent = userQuery({
       _id: node._id,
       projectId: node.projectId,
       type: node.data.type,
+      data: node.data,
       title: node.title,
       project,
       snippet: null,
@@ -141,12 +156,13 @@ export const recent = userQuery({
   },
 });
 
-/** A document node's text, for a title match's snippet. */
-async function documentText(ctx: QueryCtx, node: Doc<"nodes">): Promise<string | undefined> {
-  if (node.data.type !== "document") return undefined;
-  const document = await ctx.db
-    .query("documents")
+/** A document's or linked doc's text, for a title match's snippet. */
+async function bodyText(ctx: QueryCtx, node: Doc<"nodes">): Promise<string | undefined> {
+  const table = node.data.type === "document" ? "documents" : node.data.type === "linkedDoc" ? "linkedDocs" : null;
+  if (!table) return undefined;
+  const row = await ctx.db
+    .query(table)
     .withIndex("by_nodeId", (q) => q.eq("nodeId", node._id))
     .unique();
-  return document?.content;
+  return row?.content;
 }
