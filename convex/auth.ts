@@ -80,5 +80,14 @@ export const createAuth = (ctx: GenericCtx<DataModel>) =>
       enabled: true,
       requireEmailVerification: false,
     },
+    // Sign in with Google: just who you are (openid, email, profile). Google
+    // confirms the email, so it joins an existing account with that email.
+    socialProviders: {
+      google: {
+        clientId: process.env.GOOGLE_CLIENT_ID as string,
+        clientSecret: process.env.GOOGLE_CLIENT_SECRET as string,
+        prompt: "select_account",
+      },
+    },
     plugins: [convex({ authConfig })],
   });

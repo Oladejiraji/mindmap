@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { authClient } from "@/lib/auth-client";
+import { GoogleSignIn } from "@/components/auth/google-sign-in";
 import { routes } from "@/lib/routes";
 import { showError } from "@/lib/toast";
 import { Logo } from "@/components/icons/logo";
@@ -52,6 +53,7 @@ export default function SignUpPage() {
               Welcome to mindmap
             </h1>
           </div>
+          <GoogleSignIn />
           <div className="flex flex-col gap-3">
             <div className="flex flex-col gap-2">
               <Label htmlFor="name" className="">
