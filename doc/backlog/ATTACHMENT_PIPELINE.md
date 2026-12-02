@@ -48,6 +48,22 @@ Before sending, "attached" means "connected into the chat now". After sending, i
 
 A cleaner model: tiles stay local until send, and sending makes (or reuses) the nodes and connects them. The early checks (title, private or not) would come from a lightweight read that saves nothing. This would also fix the abandoned-draft bug and fit the reuse fix for duplicate docs.
 
+## Google Docs editing
+
+From the review of Google Docs editing on 2026-12-02. These are the parts left open.
+
+### Old connections don't count as needing to reconnect
+`grantsAccess` only runs when you connect. A connection made before reading and editing were merged holds only `documents.readonly`, yet it still counts as connected. Its docs read as editable, and Accept is offered, but Google refuses the write. The user is then told "Ask its owner for edit access", when the actual fix is to reconnect. This only matters if such connections exist, and for now only the user's own does (they'll reconnect).
+
+The fix: check stored `scopes` with `grantsAccess` wherever a connection is used (`connections.list`, `accessTokenFor`), and show these connections as needing to reconnect.
+
+### The card's thumbnail lags after an edit
+A linked doc's card shows Google's Drive thumbnail. Google regenerates it on its own schedule, so for a while after an edit the card still shows the old first page. That includes a new node for the same doc. Mindmap's copy (what the AI reads) is current; only the picture lags. We can't make Google redraw it sooner.
+
+Options:
+- A quiet "Preview may take a few minutes to update" in the card's footer after an edit. This is the cheapest.
+- Drawing our own preview from a fresh PDF export. That needs a Drive scope for private docs.
+
 ## Suggested order
 1. Reuse existing linked docs.
 2. The store refactor, with tests, moving to attach-on-send along the way. That also fixes abandoned drafts.
