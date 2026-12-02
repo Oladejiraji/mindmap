@@ -40,6 +40,13 @@ export const invitationStatusValidator = v.union(
   v.literal("declined"),
 );
 
+/** A web page a reply read: its title, if it had one, or that it couldn't be read. */
+export const pageReadValidator = v.object({
+  url: v.string(),
+  title: v.optional(v.string()),
+  failed: v.optional(v.boolean()),
+});
+
 export default defineSchema({
   users: defineTable({
     tokenIdentifier: v.string(),
@@ -231,6 +238,10 @@ export default defineSchema({
      * what the AI reads; stopped ones stay in.
      */
     interrupted: v.optional(v.union(v.literal("failed"), v.literal("stopped"))),
+    /** The web pages a reply read, in order, including ones it couldn't. */
+    pages: v.optional(v.array(pageReadValidator)),
+    /** While streaming: the URL it's reading now. Cleared when the read ends. */
+    reading: v.optional(v.string()),
   }).index("by_chatId_and_index", ["chatId", "index"]),
 
   /**

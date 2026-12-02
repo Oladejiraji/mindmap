@@ -8,6 +8,11 @@ import { unplacedOpValidator } from "./lib/canvasOps";
 import { placeOps } from "./lib/suggestions";
 import { userQuery } from "./lib/functions";
 import { countReply } from "./lib/replying";
+import { MAX_PAGE_READS } from "./lib/models";
+import { pageReadValidator } from "./schema";
+
+/** A reply's pages are kept to what it can read, with room for retries. */
+const MAX_PAGES = MAX_PAGE_READS * 2;
 
 /*
  * Messages are written by chat.ts (send, retry, stop) and by the reply
@@ -66,6 +71,38 @@ export const startDraftingSuggestion = internalMutation({
     const message = await getMessage(ctx, args.messageId);
     if (!message.isStreaming) return { closed: true };
     await ctx.db.patch(args.messageId, { content: args.content, draftingSuggestion: true });
+    return { closed: false };
+  },
+});
+
+/**
+ * The reply started reading a web page: saves the text so far (it's
+ * paused while it reads) and which page, so the chat can say so.
+ */
+export const startReading = internalMutation({
+  args: { messageId: v.id("messages"), content: v.string(), url: v.string() },
+  handler: async (ctx, args): Promise<{ closed: boolean }> => {
+    const message = await getMessage(ctx, args.messageId);
+    if (!message.isStreaming) return { closed: true };
+    await ctx.db.patch(args.messageId, { content: args.content, reading: args.url });
+    return { closed: false };
+  },
+});
+
+/**
+ * A page read ended: adds it to the reply's pages, read or not. A page
+ * read again (the model sometimes does) is listed once, as the latest read.
+ */
+export const finishReading = internalMutation({
+  args: { messageId: v.id("messages"), page: pageReadValidator },
+  handler: async (ctx, args): Promise<{ closed: boolean }> => {
+    const message = await getMessage(ctx, args.messageId);
+    if (!message.isStreaming) return { closed: true };
+    const others = (message.pages ?? []).filter((page) => page.url !== args.page.url);
+    await ctx.db.patch(args.messageId, {
+      pages: [...others, args.page].slice(0, MAX_PAGES),
+      reading: undefined,
+    });
     return { closed: false };
   },
 });
@@ -150,6 +187,7 @@ export async function closeReply(
     isStreaming: false,
     draftingSuggestion: undefined,
     draftSuggestion: undefined,
+    reading: undefined,
   });
   const chat = await ctx.db.get(message.chatId);
   if (!chat) throw new ConvexError("Chat not found");

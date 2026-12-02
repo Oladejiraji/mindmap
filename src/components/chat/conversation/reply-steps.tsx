@@ -6,14 +6,15 @@ import { ThinkingOrb } from "thinking-orbs";
 import type { Doc } from "@convex/dataModel";
 import { CheckIcon } from "@/components/icons/check-icon";
 import { RenderIf } from "@/components/shared/render-if";
+import { hostOf } from "./message-pages";
 
 /*
  * What a reply did, in one quiet line above it, so the reply itself is
  * what you read. While it's written, the line says what's happening now
- * (reading, writing, drafting changes), each change animating in. Once
- * it's done, the line is the last step, and opens to every step: the
- * same context the backend builds (convex/lib/context.ts), then whether
- * it suggested changes.
+ * (reading, reading a web page, writing, drafting changes), each change
+ * animating in. Once it's done, the line is the last step, and opens to
+ * every step: the same context the backend builds (convex/lib/context.ts),
+ * the web pages it read, then whether it suggested changes.
  */
 
 type Step = { label: string; detail?: string };
@@ -29,14 +30,22 @@ function readsSummary(nodes: number, messages: number): string {
 
 /** What it's doing right now, while it's written. */
 function liveLabel(message: Doc<"messages">, reads: string[], priorMessages: number): string {
+  if (message.reading) return `Reading ${hostOf(message.reading)}…`;
   if (message.draftingSuggestion) return "Drafting changes…";
   if (message.content.length > 0) return "Writing…";
   const summary = readsSummary(reads.length, priorMessages);
   return summary ? `Reading ${summary}…` : "Thinking…";
 }
 
+/** "stripe.com · notion.so +1": a few sites, in a few words. */
+function sitesSummary(pages: Doc<"messages">["pages"] & {}): string {
+  const sites = [...new Set(pages.map((page) => hostOf(page.url)))];
+  const more = sites.length - 2;
+  return more > 0 ? `${sites.slice(0, 2).join(" · ")} +${more}` : sites.join(" · ");
+}
+
 /** Everything it did, in order, once it's done. */
-function doneSteps(reads: string[], priorMessages: number, suggested: boolean): Step[] {
+function doneSteps(message: Doc<"messages">, reads: string[], priorMessages: number, suggested: boolean): Step[] {
   const steps: Step[] = [];
   if (reads.length > 0) {
     const names = reads.slice(0, 2).join(" · ");
@@ -46,6 +55,13 @@ function doneSteps(reads: string[], priorMessages: number, suggested: boolean): 
   if (priorMessages > 0) {
     steps.push({ label: "Read the conversation", detail: readsSummary(0, priorMessages) });
   }
+  const pages = message.pages ?? [];
+  const read = pages.filter((page) => !page.failed);
+  const unread = pages.filter((page) => page.failed);
+  if (read.length > 0) {
+    steps.push({ label: read.length === 1 ? "Read a web page" : "Read web pages", detail: sitesSummary(read) });
+  }
+  if (unread.length > 0) steps.push({ label: "Couldn't read", detail: sitesSummary(unread) });
   if (suggested) steps.push({ label: "Suggested changes" });
   return steps;
 }
@@ -77,7 +93,7 @@ export function ReplySteps({
     );
   }
 
-  const steps = doneSteps(reads, priorMessages, suggested);
+  const steps = doneSteps(message, reads, priorMessages, suggested);
   const last = steps.at(-1);
   if (!last) return null;
 

@@ -12,7 +12,11 @@ import { modules } from "./test.setup";
  * close) without calling Anthropic. `model` is what the next call gets.
  */
 let model: MockLanguageModelV3;
-vi.mock("@ai-sdk/anthropic", () => ({ anthropic: () => model }));
+vi.mock("@ai-sdk/anthropic", async (importOriginal) => {
+  // The real tools (web_fetch is Anthropic's), on the stand-in model.
+  const { anthropic } = await importOriginal<typeof import("@ai-sdk/anthropic")>();
+  return { anthropic: Object.assign(() => model, { tools: anthropic.tools }) };
+});
 
 /** What a model's stream carries (the provider package isn't a direct dependency). */
 type StreamPart =
@@ -25,11 +29,21 @@ const usage = {
 
 /** A model that streams `words`, `delayMs` apart, and names chats "Pricing Strategy". */
 function replying(words: string[], delayMs = 0) {
+  return streaming(
+    [
+      { type: "text-start", id: "t" },
+      ...words.map((w) => ({ type: "text-delta" as const, id: "t", delta: w })),
+      { type: "text-end", id: "t" },
+    ],
+    delayMs,
+  );
+}
+
+/** A model that streams `parts`, `delayMs` apart, and names chats "Pricing Strategy". */
+function streaming(parts: StreamPart[], delayMs = 0) {
   const chunks: StreamPart[] = [
     { type: "stream-start", warnings: [] },
-    { type: "text-start", id: "t" },
-    ...words.map((w) => ({ type: "text-delta" as const, id: "t", delta: w })),
-    { type: "text-end", id: "t" },
+    ...parts,
     { type: "finish", finishReason: { unified: "stop", raw: undefined }, usage },
   ];
   return new MockLanguageModelV3({
@@ -192,6 +206,81 @@ describe("a failed reply", () => {
     await t.mutation(internal.messages.expireReply, { messageId: reply._id });
     expect((await messages())[1]).toMatchObject({ isStreaming: false, interrupted: "failed" });
     await expect(alice.mutation(api.chat.send, { nodeId, content: "Again" })).resolves.toBeNull();
+  });
+});
+
+/** A text block of the reply. */
+const text = (id: string, delta: string): StreamPart[] => [
+  { type: "text-start", id },
+  { type: "text-delta", id, delta },
+  { type: "text-end", id },
+];
+
+/** Anthropic reading `url` mid-reply: the page titled `title`, or a failed read. */
+const pageRead = (id: string, url: string, title: string | null): StreamPart[] => [
+  { type: "tool-call", toolCallId: id, toolName: "web_fetch", input: JSON.stringify({ url }), providerExecuted: true },
+  title === null
+    ? { type: "tool-result", toolCallId: id, toolName: "web_fetch", isError: true, result: { type: "web_fetch_tool_result_error", errorCode: "url_not_accessible" } }
+    : {
+        type: "tool-result",
+        toolCallId: id,
+        toolName: "web_fetch",
+        result: {
+          type: "web_fetch_result",
+          url,
+          retrievedAt: null,
+          content: { type: "document", title, source: { type: "text", mediaType: "text/plain", data: "Figma, 5 years." } },
+        },
+      },
+];
+
+describe("reading web pages", () => {
+  const JOB = "https://www.jobs.example.com/designer";
+  const BLOCKED = "https://blocked.example.com/post";
+
+  test("saves the pages a reply read, and the text after a read starts a new paragraph", async () => {
+    vi.useFakeTimers();
+    model = streaming([
+      ...text("a", "Let me read it."),
+      ...pageRead("r1", JOB, "Senior Designer"),
+      ...pageRead("r2", BLOCKED, null),
+      ...text("b", "It wants Figma."),
+    ]);
+    const { alice, nodeId, messages, runReply } = await setup({ title: "Resume" });
+    await alice.mutation(api.chat.send, { nodeId, content: `Read ${JOB} and ${BLOCKED}` });
+    await runReply();
+
+    const [, reply] = await messages();
+    expect(reply).toMatchObject({
+      content: "Let me read it.\n\nIt wants Figma.",
+      pages: [{ url: JOB, title: "Senior Designer" }, { url: BLOCKED, failed: true }],
+      isStreaming: false,
+    });
+    expect(reply.reading).toBeUndefined();
+    // The model can read pages, a few at most.
+    expect(model.doStreamCalls[0].tools).toContainEqual(
+      expect.objectContaining({ name: "web_fetch", args: expect.objectContaining({ maxUses: 5 }) }),
+    );
+  });
+
+  test("says which page it's reading until the read ends, and stopping clears it", async () => {
+    vi.useFakeTimers();
+    const { t, alice, nodeId, messages } = await setup({ title: "Resume" });
+    await alice.mutation(api.chat.send, { nodeId, content: `Read ${JOB}` });
+    const [, reply] = await messages();
+
+    await t.mutation(internal.messages.startReading, { messageId: reply._id, content: "Let me read it.", url: JOB });
+    expect((await messages())[1]).toMatchObject({ content: "Let me read it.", reading: JOB });
+    await t.mutation(internal.messages.finishReading, { messageId: reply._id, page: { url: JOB, title: "Senior Designer" } });
+    expect((await messages())[1].reading).toBeUndefined();
+    // Read again: listed once.
+    await t.mutation(internal.messages.finishReading, { messageId: reply._id, page: { url: JOB, title: "Senior Designer" } });
+    expect((await messages())[1].pages).toHaveLength(1);
+
+    await t.mutation(internal.messages.startReading, { messageId: reply._id, content: "Let me read it.", url: BLOCKED });
+    await alice.mutation(api.chat.stop, { nodeId });
+    expect((await messages())[1]).toMatchObject({ pages: [{ url: JOB }], isStreaming: false });
+    expect((await messages())[1].reading).toBeUndefined();
   });
 });
 

@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import { api } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { newNode, newProject, setup } from "../test.helpers";
-import { buildPromptContext, toModelInput, type PromptContext } from "./context";
+import { buildPromptContext, plainLinks, toModelInput, type PromptContext } from "./context";
 
 /*
  * What a reply reads: everything upstream of its node, farthest first,
@@ -137,5 +137,14 @@ describe("toModelInput", () => {
 
   test("says when nodes were left out to fit", () => {
     expect(toModelInput(context([], 3)).system).toContain("3 of the farthest connected nodes were left out");
+  });
+});
+
+describe("plainLinks", () => {
+  test("turns markdown links into plain URLs, which Anthropic can read", () => {
+    const url = "https://job-boards.greenhouse.io/anthropic/jobs/5428124008";
+    expect(plainLinks(`[${url}](${url})`)).toBe(url);
+    expect(plainLinks(`See [the posting](${url}) and [](https://a.co/b).`)).toBe(`See the posting ${url} and https://a.co/b.`);
+    expect(plainLinks("No [links](here) or [notes] at all")).toBe("No [links](here) or [notes] at all");
   });
 });
