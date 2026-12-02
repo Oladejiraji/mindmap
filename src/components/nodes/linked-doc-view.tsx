@@ -23,7 +23,9 @@ import type { NodeViewProps } from "./views";
  * was last fetched, and a refresh button. If the last fetch failed, why.
  */
 export function LinkedDocView({ node, mode }: NodeViewProps) {
-  const { data: copy } = useAuthedConvexQuery(api.linkedDocs.get, { nodeId: node._id });
+  const { data: copy } = useAuthedConvexQuery(api.linkedDocs.get, {
+    nodeId: node._id,
+  });
   const refresh = useAction(api.linkedDocs.refresh);
   const [refreshing, setRefreshing] = useState(false);
   // Bumped by refresh, to load the preview again too.
@@ -48,10 +50,16 @@ export function LinkedDocView({ node, mode }: NodeViewProps) {
 
   const bar = (
     <div className="flex shrink-0 items-center gap-1 px-3 py-1.5 text-caption-lg text-fg-tertiary">
-      <Tip label="When the chat's copy was last fetched. It's fetched again before each reply." side="top">
+      <Tip
+        label="When the chat's copy was last fetched. It's fetched again before each reply."
+        side="top"
+      >
         <span className="min-w-0 truncate">
           {provider.label}
-          <RenderIf condition={!!copy?.fetchedAt}> · Synced {copy ? formatRelativeTime(copy.fetchedAt) : ""}</RenderIf>
+          <RenderIf condition={!!copy?.fetchedAt}>
+            {" "}
+            · Synced {copy ? formatRelativeTime(copy.fetchedAt) : ""}
+          </RenderIf>
         </span>
       </Tip>
       <Tip label="Refresh" side="top">
@@ -70,7 +78,9 @@ export function LinkedDocView({ node, mode }: NodeViewProps) {
 
   const problem = (
     <RenderIf condition={!!copy?.problem}>
-      <p className="shrink-0 px-3 pb-1.5 text-caption-lg text-destructive">{copy?.problem}</p>
+      <p className="shrink-0 px-3 pb-1.5 text-caption-lg text-destructive">
+        {copy?.problem}
+      </p>
     </RenderIf>
   );
 
@@ -110,7 +120,17 @@ export function LinkedDocView({ node, mode }: NodeViewProps) {
 }
 
 /** The provider's preview, filling its box, with a placeholder until it loads. */
-function Preview({ src, title, className, style }: { src: string; title: string; className?: string; style?: React.CSSProperties }) {
+function Preview({
+  src,
+  title,
+  className,
+  style,
+}: {
+  src: string;
+  title: string;
+  className?: string;
+  style?: React.CSSProperties;
+}) {
   const [loaded, setLoaded] = useState(false);
   return (
     <>
@@ -118,11 +138,17 @@ function Preview({ src, title, className, style }: { src: string; title: string;
         src={src}
         title={title}
         onLoad={() => setLoaded(true)}
-        className={cn("absolute inset-0 size-full border-0 bg-white", className)}
+        className={cn(
+          "absolute inset-0 size-full border-0 bg-white",
+          className,
+        )}
         style={style}
       />
       <RenderIf condition={!loaded}>
-        <div aria-hidden className="absolute inset-0 flex flex-col gap-2 bg-background p-4">
+        <div
+          aria-hidden
+          className="absolute inset-0 flex flex-col gap-2 bg-background p-4"
+        >
           <Skeleton className="h-3 w-3/4 rounded bg-component-hover" />
           <Skeleton className="h-3 w-1/2 rounded bg-component-hover" />
         </div>
@@ -136,8 +162,18 @@ function Preview({ src, title, className, style }: { src: string; title: string;
  * provider's thumbnail, an image, so the browser caches it. A placeholder
  * until it loads; the provider's mark if it can't (the doc went private).
  */
-export function PageThumbnail({ src, title, icon: Icon }: { src: string; title: string; icon: ComponentType<SVGProps<SVGSVGElement>> }) {
-  const [state, setState] = useState<"loading" | "loaded" | "failed">("loading");
+export function PageThumbnail({
+  src,
+  title,
+  icon: Icon,
+}: {
+  src: string;
+  title: string;
+  icon: ComponentType<SVGProps<SVGSVGElement>>;
+}) {
+  const [state, setState] = useState<"loading" | "loaded" | "failed">(
+    "loading",
+  );
   return (
     <div className="relative min-h-0 flex-1 overflow-hidden bg-white">
       <RenderIf condition={state !== "failed"}>
@@ -152,7 +188,10 @@ export function PageThumbnail({ src, title, icon: Icon }: { src: string; title: 
         />
       </RenderIf>
       <RenderIf condition={state === "loading"}>
-        <div aria-hidden className="absolute inset-0 flex flex-col gap-2 bg-background p-4">
+        <div
+          aria-hidden
+          className="absolute inset-0 flex flex-col gap-2 bg-background p-4"
+        >
           <Skeleton className="h-3 w-3/4 rounded bg-component-hover" />
           <Skeleton className="h-3 w-1/2 rounded bg-component-hover" />
         </div>
@@ -169,6 +208,7 @@ export function PageThumbnail({ src, title, icon: Icon }: { src: string; title: 
 /** A short hash of a string, to tell versions of a doc apart. */
 function hashOf(text: string): number {
   let hash = 0;
-  for (let i = 0; i < text.length; i++) hash = (Math.imul(31, hash) + text.charCodeAt(i)) | 0;
+  for (let i = 0; i < text.length; i++)
+    hash = (Math.imul(31, hash) + text.charCodeAt(i)) | 0;
   return hash >>> 0;
 }
