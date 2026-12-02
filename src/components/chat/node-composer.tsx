@@ -9,6 +9,7 @@ import { handleError } from "@/lib/handle-error";
 import { FILE_ACCEPT } from "@/lib/prepare-files";
 import { routes } from "@/lib/routes";
 import { RefusedFilesDialog } from "@/components/shared/refused-files-dialog";
+import { WaitingDocs } from "@/components/connections/connect-card";
 import { ChatInput, type ChatInputProps } from "./chat-input";
 import { useComposerAttachments } from "./use-composer-attachments";
 
@@ -24,7 +25,7 @@ export function NodeComposer({
   ...inputProps
 }: { nodeId: Id<"nodes">; projectId: Id<"projects"> } & Omit<
   ChatInputProps,
-  "onSend" | "busy" | "onStop" | "attachments" | "onAttach" | "onAttachLink" | "onRemoveAttachment" | "onOpenAttachment" | "attachmentsBusy"
+  "onSend" | "busy" | "onStop" | "attachments" | "onAttach" | "onDraftChange" | "onRemoveAttachment" | "onOpenAttachment" | "attachmentsBusy"
 >) {
   const router = useRouter();
   const { data: messages } = useAuthedConvexQuery(api.messages.listByNode, { nodeId });
@@ -37,7 +38,9 @@ export function NodeComposer({
   // rejecting keeps the text and the files in the box.
   const send = async (content: string) => {
     try {
-      await sendMessage({ nodeId, content, ...(files.nodeIds.length > 0 && { attachments: files.nodeIds }) });
+      // Waits for any doc linked just before sending.
+      const attachments = await files.commit({ projectId, chatId: nodeId });
+      await sendMessage({ nodeId, content, ...(attachments.length > 0 && { attachments }) });
       files.clear();
     } catch (err) {
       handleError(err, "Failed to send message");
@@ -50,6 +53,8 @@ export function NodeComposer({
 
   return (
     <>
+      {/* Attached docs that can't be read until you connect, with the button that does. */}
+      <WaitingDocs nodeIds={files.nodeIds} dismissible />
       {/* One draft per node: switching nodes doesn't carry the text over. */}
       <ChatInput
         key={nodeId}
@@ -59,7 +64,7 @@ export function NodeComposer({
         attachments={files.tiles}
         attachmentsBusy={files.busy}
         onAttach={(list) => void files.attach(list)}
-          onAttachLink={files.attachLink}
+        onDraftChange={files.draftChanged}
         onRemoveAttachment={files.remove}
         onOpenAttachment={(key) => {
           const attached = files.nodeOf(key);

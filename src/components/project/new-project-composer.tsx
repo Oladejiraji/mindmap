@@ -101,7 +101,7 @@ export function NewProjectComposer() {
           attachments={files.tiles}
           attachmentsBusy={files.busy}
           onAttach={(list) => void files.attach(list)}
-          onAttachLink={files.attachLink}
+          onDraftChange={files.draftChanged}
           onRemoveAttachment={files.remove}
           accept={FILE_ACCEPT}
         />
