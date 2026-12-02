@@ -1,4 +1,4 @@
-import { ConvexError, v } from "convex/values";
+import { v } from "convex/values";
 import { internalMutation, internalQuery, type ActionCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
@@ -16,7 +16,8 @@ import { userAction, userQuery } from "./lib/functions";
  *   3. `finish` checks the state is theirs and fresh, trades the code for
  *      tokens, and saves them encrypted.
  * Actions get a working access token through `accessTokenFor`, which
- * refreshes it when it's run out. Tokens never reach the browser.
+ * refreshes it when it's run out. Tokens never reach the browser. Once
+ * connected, the user's linked docs that were waiting on it are read.
  */
 
 /** How long a started sign-in stays usable. */
@@ -74,17 +75,18 @@ export const start = userAction({
 /**
  * Finishes connecting, from the callback: checks the state was started by
  * this user and is fresh, trades the code for tokens, and saves them.
- * Returns the path to go back to.
+ * Returns whether it connected, and the path to go back to (null if the
+ * state wasn't theirs or had expired).
  */
 export const finish = userAction({
   args: { service: serviceValidator, state: v.string(), code: v.string() },
-  handler: async (ctx, args): Promise<{ returnTo: string }> => {
+  handler: async (ctx, args): Promise<{ connected: boolean; returnTo: string | null }> => {
     const started = await ctx.runMutation(internal.connections.takeStart, {
       state: args.state,
       userId: ctx.userId,
       service: args.service,
     });
-    if (!started) throw new ConvexError("That sign-in expired or wasn't yours. Try connecting again.");
+    if (!started) return { connected: false, returnTo: null };
     const service = SERVICES[args.service];
     const tokens = await tokenRequest(service.tokenUrl, {
       grant_type: "authorization_code",
@@ -94,7 +96,7 @@ export const finish = userAction({
       client_id: env(service.clientIdEnv),
       client_secret: env(service.clientSecretEnv),
     });
-    if (!tokens?.access_token) throw new ConvexError(`Couldn't connect ${service.label}. Try again.`);
+    if (!tokens?.access_token) return { connected: false, returnTo: started.returnTo };
     await ctx.runMutation(internal.connections.save, {
       userId: ctx.userId,
       service: args.service,
@@ -104,7 +106,24 @@ export const finish = userAction({
       refreshToken: tokens.refresh_token ? await encrypt(tokens.refresh_token) : undefined,
       expiresAt: Date.now() + (tokens.expires_in ?? 3600) * 1000,
     });
-    return { returnTo: started.returnTo };
+    await ctx.scheduler.runAfter(0, internal.linkedDocs.refreshWaiting, { userId: ctx.userId });
+    return { connected: true, returnTo: started.returnTo };
+  },
+});
+
+/**
+ * Drops a sign-in the user backed out of at the service (or that failed
+ * there), from the callback: returns where it should have gone back to.
+ */
+export const cancel = userAction({
+  args: { service: serviceValidator, state: v.string() },
+  handler: async (ctx, args): Promise<{ returnTo: string | null }> => {
+    const started = await ctx.runMutation(internal.connections.takeStart, {
+      state: args.state,
+      userId: ctx.userId,
+      service: args.service,
+    });
+    return { returnTo: started?.returnTo ?? null };
   },
 });
 

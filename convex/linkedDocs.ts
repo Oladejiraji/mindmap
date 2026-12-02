@@ -1,5 +1,6 @@
 import { ConvexError, v } from "convex/values";
 import {
+  internalAction,
   internalMutation,
   internalQuery,
   type ActionCtx,
@@ -14,7 +15,7 @@ import { attacher } from "./lib/attach";
 import { walkUpstream } from "./lib/context";
 import { userAction, userQuery } from "./lib/functions";
 import { insertNode, positionValidator } from "./lib/graph";
-import { serviceValidator } from "./lib/connections/services";
+import { accessNeedValidator } from "./lib/connections/services";
 import { parseLink, PROVIDERS, providerValidator, type Fetched, type ProviderName } from "./lib/integrations";
 import { DEFAULT_SIZES } from "./lib/nodeSizes";
 import { MAX_DOCUMENT, MAX_TITLE, UNTITLED } from "./lib/validation";
@@ -26,7 +27,10 @@ import { MAX_DOCUMENT, MAX_TITLE, UNTITLED } from "./lib/validation";
  * before a reply reads it (refreshUpstream), so the chat reads the latest.
  * Fetching happens in actions; providers are in lib/integrations. A
  * private doc is read with its owner's connection to the provider's
- * service (Google…), if they have one: whoever refreshes it.
+ * service (Google…), if they have one: whoever refreshes it. One its
+ * owner can't read yet (not connected, or the account can't open it)
+ * still gets its node, waiting, titled by what it is ("Google Doc"), and
+ * is read when they connect (`refreshWaiting`).
  */
 
 /** A copy fetched this recently is fresh enough for a reply. */
@@ -36,25 +40,37 @@ const MAX_REFRESH = 10;
 
 const fetchedValidator = v.union(
   v.object({ ok: v.literal(true), title: v.string(), content: v.string() }),
-  v.object({ ok: v.literal(false), problem: v.string(), needsConnection: v.optional(serviceValidator) }),
+  v.object({ ok: v.literal(false), problem: v.string(), needs: v.optional(accessNeedValidator) }),
 );
 
 /**
- * Reads a linked doc, with `owner`'s connection to the provider's service
- * for a private one. The token is only fetched if the doc isn't public.
+ * Reads linked docs, with each owner's connection to the provider's
+ * service for a private one. A token is only fetched if a doc isn't
+ * public, and once per owner and service however many docs need it, so
+ * docs read together don't each refresh an expired one.
  */
-function fetchDoc(ctx: ActionCtx, owner: string, provider: ProviderName, externalId: string): Promise<Fetched> {
-  const def = PROVIDERS[provider];
-  const service = def.connection;
-  return def.fetch(externalId, {
-    accessToken: service ? () => accessTokenFor(ctx, owner, service) : undefined,
-  });
+function docReader(ctx: ActionCtx) {
+  const tokens = new Map<string, Promise<string | null>>();
+  return (owner: string, provider: ProviderName, externalId: string): Promise<Fetched> => {
+    const def = PROVIDERS[provider];
+    const service = def.connection;
+    return def.fetch(externalId, {
+      accessToken: service
+        ? () => {
+            const key = `${owner}:${service}`;
+            if (!tokens.has(key)) tokens.set(key, accessTokenFor(ctx, owner, service));
+            return tokens.get(key)!;
+          }
+        : undefined,
+    });
+  };
 }
 
 /**
  * Adds a linked doc from a pasted link: where it was pasted on the canvas,
  * or beside the chat it was attached to in its composer, connected into
- * it. Throws, with why, if the link can't be read.
+ * it. One its owner could read by connecting is added waiting; one that
+ * can't be read at all (gone, or unreachable) throws, with why.
  */
 export const add = userAction({
   args: {
@@ -68,18 +84,19 @@ export const add = userAction({
     if (!link) throw new ConvexError("That isn't a link Mindmap can read");
     // Before fetching, so a refused add reaches nowhere.
     await ctx.runQuery(internal.linkedDocs.checkProject, { userId: ctx.userId, projectId: args.projectId });
-    const fetched = await fetchDoc(ctx, ctx.userId, link.provider, link.externalId);
-    if (!fetched.ok) throw new ConvexError(fetched.problem);
+    const fetched = await docReader(ctx)(ctx.userId, link.provider, link.externalId);
+    if (!fetched.ok && !fetched.needs) throw new ConvexError(fetched.problem);
+    const title = fetched.ok ? fetched.title : PROVIDERS[link.provider].noun;
     const nodeId: Id<"nodes"> = await ctx.runMutation(internal.linkedDocs.insert, {
       userId: ctx.userId,
       projectId: args.projectId,
       ...link,
-      title: fetched.title,
-      content: fetched.content,
+      title,
+      result: fetched,
       position: args.position,
       connectTo: args.connectTo,
     });
-    return { nodeId, title: fetched.title };
+    return { nodeId, title };
   },
 });
 
@@ -91,7 +108,7 @@ export const refresh = userAction({
       userId: ctx.userId,
       nodeId: args.nodeId,
     });
-    const result = await fetchDoc(ctx, owner, provider, externalId);
+    const result = await docReader(ctx)(owner, provider, externalId);
     await ctx.runMutation(internal.linkedDocs.write, { nodeId: args.nodeId, result });
     return null;
   },
@@ -109,9 +126,29 @@ export const get = userQuery({
       content: copy.content,
       fetchedAt: copy.fetchedAt,
       problem: copy.problem ?? null,
-      // Only its owner can connect for it.
-      needsConnection: node.userId === ctx.userId ? (copy.needsConnection ?? null) : null,
+      // Only its owner can act on it.
+      needs: node.userId === ctx.userId ? (copy.needs ?? null) : null,
     };
+  },
+});
+
+/**
+ * Which of `nodeIds` are linked docs of the user's waiting on them
+ * (connect, or switch account): for the connect card above the composer
+ * and under a message. Live, so the card goes once they're read.
+ */
+export const waiting = userQuery({
+  args: { nodeIds: v.array(v.id("nodes")) },
+  handler: async (ctx, args) => {
+    const docs = [];
+    for (const nodeId of args.nodeIds.slice(0, MAX_REFRESH)) {
+      // Only its owner can act on it, so only their own docs: others' are skipped, not refused.
+      const node = await ctx.db.get(nodeId);
+      if (!node || node.deletedAt || node.data.type !== "linkedDoc" || node.userId !== ctx.userId) continue;
+      const copy = await copyOf(ctx, node._id);
+      if (copy?.needs) docs.push({ nodeId: node._id, title: node.title, provider: node.data.provider, externalId: node.data.externalId, needs: copy.needs });
+    }
+    return docs;
   },
 });
 
@@ -121,9 +158,10 @@ export const get = userQuery({
  */
 export async function refreshUpstream(ctx: ActionCtx, nodeId: Id<"nodes">): Promise<void> {
   const stale = await ctx.runQuery(internal.linkedDocs.stale, { nodeId, before: Date.now() - FRESH_MS });
+  const read = docReader(ctx);
   await Promise.all(
     stale.map(async (doc) => {
-      const result = await fetchDoc(ctx, doc.owner, doc.provider, doc.externalId);
+      const result = await read(doc.owner, doc.provider, doc.externalId);
       await ctx.runMutation(internal.linkedDocs.write, { nodeId: doc.nodeId, result });
     }),
   );
@@ -158,7 +196,7 @@ export const insert = internalMutation({
     provider: providerValidator,
     externalId: v.string(),
     title: v.string(),
-    content: v.string(),
+    result: fetchedValidator,
     position: v.optional(positionValidator),
     connectTo: v.optional(v.id("nodes")),
   },
@@ -173,7 +211,7 @@ export const insert = internalMutation({
       position: attach.position(args.position, DEFAULT_SIZES.linkedDoc),
       data: { type: "linkedDoc", provider: args.provider, externalId: args.externalId },
     });
-    await writeCopy(ctx, nodeId, { ok: true, title: args.title, content: args.content });
+    await writeCopy(ctx, nodeId, args.result);
     await attach.connect(nodeId);
     await ctx.db.patch(args.projectId, { updatedAt: Date.now() });
     return nodeId;
@@ -188,7 +226,43 @@ export const write = internalMutation({
   },
 });
 
-/** The linked docs upstream of a node whose copy was fetched before `before`. */
+/**
+ * Reads again `userId`'s linked docs that were waiting on them, after they
+ * connect a service. Scheduled by connections.finish.
+ */
+export const refreshWaiting = internalAction({
+  args: { userId: v.string() },
+  handler: async (ctx, args) => {
+    const waiting = await ctx.runQuery(internal.linkedDocs.waitingOf, { userId: args.userId });
+    const read = docReader(ctx);
+    await Promise.all(
+      waiting.map(async (doc) => {
+        const result = await read(args.userId, doc.provider, doc.externalId);
+        await ctx.runMutation(internal.linkedDocs.write, { nodeId: doc.nodeId, result });
+      }),
+    );
+    return null;
+  },
+});
+
+/** `userId`'s linked docs waiting on them to connect or switch account. */
+export const waitingOf = internalQuery({
+  args: { userId: v.string() },
+  handler: async (ctx, args) => {
+    const docs: { nodeId: Id<"nodes">; provider: ProviderName; externalId: string }[] = [];
+    for await (const copy of ctx.db.query("linkedDocs").withIndex("by_userId", (q) => q.eq("userId", args.userId))) {
+      if (!copy.needs) continue;
+      const node = await ctx.db.get(copy.nodeId);
+      if (node && !node.deletedAt && node.data.type === "linkedDoc") {
+        docs.push({ nodeId: node._id, provider: node.data.provider, externalId: node.data.externalId });
+      }
+      if (docs.length >= MAX_REFRESH) break;
+    }
+    return docs;
+  },
+});
+
+/** The linked docs upstream of a node last fetched, or tried, before `before`. */
 export const stale = internalQuery({
   args: { nodeId: v.id("nodes"), before: v.number() },
   handler: async (ctx, args) => {
@@ -196,7 +270,8 @@ export const stale = internalQuery({
     for (const node of await walkUpstream(ctx, args.nodeId)) {
       if (node.data.type !== "linkedDoc" || docs.length >= MAX_REFRESH) continue;
       const copy = await copyOf(ctx, node._id);
-      if (copy && copy.fetchedAt < args.before) {
+      // Tried recently, read or not, it isn't tried again yet.
+      if (copy && Math.max(copy.fetchedAt, copy.triedAt ?? 0) < args.before) {
         docs.push({ nodeId: node._id, owner: node.userId, provider: node.data.provider, externalId: node.data.externalId });
       }
     }
@@ -220,15 +295,21 @@ async function writeCopy(ctx: MutationCtx, nodeId: Id<"nodes">, result: Fetched)
   const copy = await copyOf(ctx, nodeId);
   if (!copy) return;
   if (result.ok) {
+    // Added before it could be read: it gets its real title now.
+    const node = await ctx.db.get(nodeId);
+    if (node?.data.type === "linkedDoc" && node.title === PROVIDERS[node.data.provider].noun && result.title.trim()) {
+      await ctx.db.patch(nodeId, { title: result.title.trim().slice(0, MAX_TITLE) });
+    }
     const content = result.content.slice(0, MAX_DOCUMENT);
     await ctx.db.patch(copy._id, {
       ...(content !== copy.content && { content }),
       fetchedAt: Date.now(),
       problem: undefined,
-      needsConnection: undefined,
+      needs: undefined,
+      triedAt: Date.now(),
     });
   } else {
-    await ctx.db.patch(copy._id, { problem: result.problem, needsConnection: result.needsConnection });
+    await ctx.db.patch(copy._id, { problem: result.problem, needs: result.needs, triedAt: Date.now() });
   }
 }
 

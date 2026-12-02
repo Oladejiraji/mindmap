@@ -31,7 +31,11 @@ export const linkedDocType: NodeTypeDef = {
       .query("linkedDocs")
       .withIndex("by_nodeId", (q) => q.eq("nodeId", node._id))
       .unique();
-    return copy?.content.trim() ?? "";
+    const content = copy?.content.trim() ?? "";
+    if (!copy?.problem) return content;
+    // What the AI is told when it can't read it, or only an old copy, so it says so rather than guess.
+    if (!content) return `(Can't be read yet: ${copy.problem})`;
+    return `(Couldn't be read again just now, so this copy may be out of date: ${copy.problem})\n\n${content}`;
   },
   purge: async (ctx, node) => {
     const copy = await ctx.db

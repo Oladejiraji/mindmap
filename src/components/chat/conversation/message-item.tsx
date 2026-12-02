@@ -7,6 +7,7 @@ import { SuggestionCard, SuggestionPlaceholder, type Suggestion } from "../sugge
 import { MessageActions } from "./message-actions";
 import { MessageAttachments } from "./message-attachments";
 import { MessagePages } from "./message-pages";
+import { WaitingDocs } from "@/components/connections/connect-card";
 import { ReplyInterrupted } from "./reply-interrupted";
 import { ReplySteps } from "./reply-steps";
 
@@ -44,10 +45,14 @@ export function MessageItem({
           suggested={!!suggestion || !!message.draftingSuggestion}
         />
       </RenderIf>
+      {/* Files sent with a message sit above it, like what it's about. */}
+      <RenderIf condition={!isReply && !!message.attachments?.length}>
+        <MessageAttachments message={message} />
+      </RenderIf>
       {/* With the steps line above, it says "Thinking…", so the bubble doesn't too. */}
       <MessageBubble message={message} thinking={!(isReply && reads)} />
       <RenderIf condition={!isReply && !!message.attachments?.length}>
-        <MessageAttachments message={message} />
+        <WaitingDocs nodeIds={message.attachments ?? []} afterSend />
       </RenderIf>
       <RenderIf condition={isReply && !message.isStreaming}>
         <MessagePages message={message} />

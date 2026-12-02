@@ -1,13 +1,13 @@
-import type { ServiceName } from "../connections/services";
+import type { AccessNeed } from "../connections/services";
 
 /**
  * What a provider's fetch gives back: the page as markdown, or why it
- * couldn't be read, and whether connecting a service (as the doc's owner)
- * would read it.
+ * couldn't be read, and what its owner could do about it (connect a
+ * service, or use an account that can open it).
  */
 export type Fetched =
   | { ok: true; title: string; content: string }
-  | { ok: false; problem: string; needsConnection?: ServiceName };
+  | { ok: false; problem: string; needs?: AccessNeed };
 
 export type FetchOptions = {
   /** For tests. */
@@ -42,7 +42,7 @@ export type Provider = {
    */
   thumbnailUrl: (externalId: string, version?: number) => string;
   /** The service whose connection reads its private pages, if any. */
-  connection?: ServiceName;
+  connection?: AccessNeed["service"];
   /** Reads the page. Runs in an action. */
   fetch: (externalId: string, options?: FetchOptions) => Promise<Fetched>;
 };

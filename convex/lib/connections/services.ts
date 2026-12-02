@@ -10,6 +10,17 @@ import { v, type Infer } from "convex/values";
 export const serviceValidator = v.union(v.literal("google"));
 export type ServiceName = Infer<typeof serviceValidator>;
 
+/**
+ * Why a page can't be read until its owner does something with a service:
+ * connect it (not connected, or the connection stopped working), or use
+ * an account that can open it (`noAccess`).
+ */
+export const accessNeedValidator = v.object({
+  service: serviceValidator,
+  reason: v.union(v.literal("connect"), v.literal("noAccess")),
+});
+export type AccessNeed = Infer<typeof accessNeedValidator>;
+
 export type Service = {
   /** Its name, in settings and on "Connect …" buttons. */
   label: string;
@@ -46,8 +57,9 @@ export const SERVICES: Record<ServiceName, Service> = {
     revokeUrl: "https://oauth2.googleapis.com/revoke",
     // Reading Docs only, for now: editing will ask for `documents` when it comes.
     scopes: ["openid", "email", "https://www.googleapis.com/auth/documents.readonly"],
-    // A refresh token (offline), asked for every time so a reconnect gets a new one.
-    authParams: { access_type: "offline", prompt: "consent", include_granted_scopes: "true" },
+    // Google's account picker every time, so the account is chosen, not whichever the browser is on;
+    // consent every time, so a reconnect gets a new refresh token (offline).
+    authParams: { access_type: "offline", prompt: "select_account consent", include_granted_scopes: "true" },
     clientIdEnv: "GOOGLE_DOCS_CLIENT_ID",
     clientSecretEnv: "GOOGLE_DOCS_CLIENT_SECRET",
     accountOf: (tokens) => emailInIdToken(tokens.id_token) ?? "Google account",

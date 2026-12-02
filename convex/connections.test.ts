@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import { accessTokenFor } from "./connections";
-import { NOT_PUBLIC } from "./lib/integrations/googleDocs";
+import { buildPromptContext } from "./lib/context";
+import { refreshUpstream } from "./linkedDocs";
+import { NO_ACCESS, NOT_PUBLIC } from "./lib/integrations/googleDocs";
 import { newProject, setup } from "./test.helpers";
 
 /*
@@ -13,8 +15,8 @@ const DOC_ID = "1xzMHo32NmQ4-YoBxu5t6QAUJOBPdcaeXDaLBj3-4z1w";
 const LINK = `https://docs.google.com/document/d/${DOC_ID}/edit`;
 const idToken = (email: string) => `x.${btoa(JSON.stringify({ email })).replace(/=+$/, "")}.y`;
 
-/** What the stub does: whether the doc is public, and how Google answers a refresh. */
-let google: { public: boolean; refresh: "ok" | "refused"; issued: number };
+/** What the stub does: whether the doc is public, whether the connected account can open it, how Google answers a refresh. */
+let google: { public: boolean; canOpen: boolean; refresh: "ok" | "refused"; issued: number };
 const calls: { url: string; body: string; auth: string | null }[] = [];
 
 const fetchStub = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
@@ -42,6 +44,7 @@ const fetchStub = vi.fn(async (input: string | URL | Request, init?: RequestInit
   }
   if (url.startsWith("https://oauth2.googleapis.com/revoke")) return new Response("");
   if (url.includes("/export?format=md")) {
+    if (!url.includes(DOC_ID)) return new Response("Not found", { status: 404 });
     return google.public
       ? new Response("# Resume\n\nPublic copy.", {
           headers: { "content-type": "text/x-markdown", "content-disposition": 'attachment; filename="Resume.md"' },
@@ -50,6 +53,7 @@ const fetchStub = vi.fn(async (input: string | URL | Request, init?: RequestInit
   }
   if (url.startsWith("https://docs.googleapis.com/v1/documents/")) {
     if (!auth?.startsWith("Bearer access-")) return json({}, 401);
+    if (!google.canOpen) return json({}, 403);
     return json({
       title: "Resume",
       body: { content: [{ paragraph: { elements: [{ textRun: { content: "Private copy.\n" } }] } }] },
@@ -59,7 +63,7 @@ const fetchStub = vi.fn(async (input: string | URL | Request, init?: RequestInit
 });
 
 beforeEach(() => {
-  google = { public: true, refresh: "ok", issued: 0 };
+  google = { public: true, canOpen: true, refresh: "ok", issued: 0 };
   calls.length = 0;
   vi.stubGlobal("fetch", fetchStub);
   vi.stubEnv("CONNECTIONS_ENCRYPTION_KEY", btoa(String.fromCharCode(...new Uint8Array(32).fill(7))));
@@ -117,26 +121,33 @@ describe("connecting Google", () => {
 
   test("a sign-in only finishes once, for the user who started it, while it's fresh", async () => {
     const { alice, bob } = setup();
+    const refused = { connected: false, returnTo: null };
     const first = await started(alice);
-    await expect(bob.action(api.connections.finish, { service: "google", state: first.state, code: "c" })).rejects.toThrow(
-      /expired or wasn't yours/,
-    );
+    expect(await bob.action(api.connections.finish, { service: "google", state: first.state, code: "c" })).toEqual(refused);
     // Bob's try used it up.
-    await expect(alice.action(api.connections.finish, { service: "google", state: first.state, code: "c" })).rejects.toThrow();
+    expect(await alice.action(api.connections.finish, { service: "google", state: first.state, code: "c" })).toEqual(refused);
 
     vi.useFakeTimers();
     const second = await started(alice);
     vi.advanceTimersByTime(11 * 60_000);
-    await expect(alice.action(api.connections.finish, { service: "google", state: second.state, code: "c" })).rejects.toThrow(
-      /expired/,
-    );
+    expect(await alice.action(api.connections.finish, { service: "google", state: second.state, code: "c" })).toEqual(refused);
+    expect(await alice.query(api.connections.list, {})).toEqual([]);
+  });
+
+  test("backing out at Google drops the sign-in, saying where it was headed", async () => {
+    const { alice } = setup();
+    const { state } = await started(alice, "/api/connect/done");
+    expect(await alice.action(api.connections.cancel, { service: "google", state })).toEqual({ returnTo: "/api/connect/done" });
+    expect(await alice.action(api.connections.cancel, { service: "google", state })).toEqual({ returnTo: null });
   });
 
   test("only ever goes back to a path on this site", async () => {
     const { alice } = setup();
     const { state } = await started(alice, "https://evil.example/steal");
-    const { returnTo } = await alice.action(api.connections.finish, { service: "google", state, code: "c" });
-    expect(returnTo).toBe("/settings/connections");
+    expect(await alice.action(api.connections.finish, { service: "google", state, code: "c" })).toEqual({
+      connected: true,
+      returnTo: "/settings/connections",
+    });
   });
 
   test("an expired access token is refreshed; a refused refresh marks it broken", async () => {
@@ -181,22 +192,68 @@ describe("private linked docs", () => {
     expect(calls.find((c) => c.url.includes("docs.googleapis.com"))?.auth).toBe("Bearer access-1");
   });
 
-  test("without a connection a private doc can't be added; once it can't refresh, its owner is asked to connect", async () => {
+  test("without a connection a private doc is added waiting, and read with its real title once its owner connects", async () => {
+    vi.useFakeTimers();
     google.public = false;
+    const { t, alice, bob } = setup();
+    const { projectId, chatId } = await newProject(alice);
+    const { nodeId, title } = await alice.action(api.linkedDocs.add, { projectId, url: LINK, connectTo: chatId });
+    expect(title).toBe("Google Doc");
+    const waiting = { needs: { service: "google", reason: "connect" }, problem: NOT_PUBLIC, content: "" };
+    expect(await alice.query(api.linkedDocs.get, { nodeId })).toMatchObject(waiting);
+    expect(await alice.query(api.linkedDocs.waiting, { nodeIds: [nodeId] })).toMatchObject([{ nodeId, title: "Google Doc" }]);
+    // Only its owner is asked to act.
+    expect(await bob.query(api.linkedDocs.waiting, { nodeIds: [nodeId] })).toEqual([]);
+
+    const { state } = await started(alice);
+    await alice.action(api.connections.finish, { service: "google", state, code: "the-code" });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(await alice.query(api.linkedDocs.get, { nodeId })).toMatchObject({ content: "Private copy.", problem: null, needs: null });
+    expect((await alice.query(api.nodes.list, { projectId })).find((n) => n._id === nodeId)?.title).toBe("Resume");
+    expect(await alice.query(api.linkedDocs.waiting, { nodeIds: [nodeId] })).toEqual([]);
+  });
+
+  test("connected as an account that can't open the doc: it waits on another account", async () => {
+    google.public = false;
+    google.canOpen = false;
+    const { alice } = await connected();
+    const { projectId } = await newProject(alice);
+    const { nodeId } = await alice.action(api.linkedDocs.add, { projectId, url: LINK, position: { x: 0, y: 0 } });
+    expect(await alice.query(api.linkedDocs.get, { nodeId })).toMatchObject({
+      needs: { service: "google", reason: "noAccess" },
+      problem: NO_ACCESS,
+    });
+  });
+
+  test("the AI is told when a linked doc can't be read, or its copy may be old", async () => {
+    google.public = false;
+    const { t, alice } = setup();
+    const { projectId, chatId } = await newProject(alice);
+    await alice.action(api.linkedDocs.add, { projectId, url: LINK, connectTo: chatId });
+    const context = await t.run(async (ctx) => await buildPromptContext(ctx, chatId));
+    expect(context?.upstream.find((n) => n.title === "Google Doc")?.body).toBe(`(Can't be read yet: ${NOT_PUBLIC})`);
+  });
+
+  test("a doc that can't be read isn't tried again before every reply, only once it's been a while", async () => {
+    vi.useFakeTimers();
+    google.public = false;
+    const { t, alice } = setup();
+    const { projectId, chatId } = await newProject(alice);
+    await alice.action(api.linkedDocs.add, { projectId, url: LINK, connectTo: chatId });
+    const exports = () => calls.filter((c) => c.url.includes("/export?format=md")).length;
+    const before = exports();
+    await t.action(async (ctx) => await refreshUpstream(ctx, chatId));
+    expect(exports()).toBe(before);
+    vi.advanceTimersByTime(61_000);
+    await t.action(async (ctx) => await refreshUpstream(ctx, chatId));
+    expect(exports()).toBe(before + 1);
+  });
+
+  test("a gone or unreachable doc still can't be added", async () => {
     const { alice } = setup();
     const { projectId } = await newProject(alice);
-    await expect(alice.action(api.linkedDocs.add, { projectId, url: LINK, position: { x: 0, y: 0 } })).rejects.toThrow(
-      NOT_PUBLIC,
-    );
-
-    google.public = true;
-    const { nodeId } = await alice.action(api.linkedDocs.add, { projectId, url: LINK, position: { x: 0, y: 0 } });
-    google.public = false;
-    await alice.action(api.linkedDocs.refresh, { nodeId });
-    expect(await alice.query(api.linkedDocs.get, { nodeId })).toMatchObject({
-      content: "# Resume\n\nPublic copy.",
-      problem: NOT_PUBLIC,
-      needsConnection: "google",
-    });
+    await expect(
+      alice.action(api.linkedDocs.add, { projectId, url: LINK.replace(DOC_ID, "x".repeat(30)), position: { x: 0, y: 0 } }),
+    ).rejects.toThrow(/Couldn't find/);
   });
 });

@@ -34,7 +34,7 @@ export const googleDocs: Provider = {
     const published = await readPublic(docId, fetchFn);
     if (published.ok || published.problem !== NOT_PUBLIC) return published;
     const token = await accessToken?.();
-    if (!token) return { ok: false, problem: NOT_PUBLIC, needsConnection: "google" };
+    if (!token) return { ok: false, problem: NOT_PUBLIC, needs: { service: "google", reason: "connect" } };
     return await readPrivate(docId, token, fetchFn);
   },
 };
@@ -67,8 +67,9 @@ async function readPrivate(docId: string, token: string, fetchFn: typeof fetch):
   const result = await restDocsClient(token, fetchFn).getDocument(docId);
   if (result.ok) return { ok: true, title: result.doc.title || "Google Doc", content: docToMarkdown(result.doc) };
   // The token was refused: connect again.
-  if (result.status === 401) return { ok: false, problem: NOT_PUBLIC, needsConnection: "google" };
-  if (result.status === 403) return { ok: false, problem: NO_ACCESS };
+  if (result.status === 401) return { ok: false, problem: NOT_PUBLIC, needs: { service: "google", reason: "connect" } };
+  // Connected, but not as someone who can open it.
+  if (result.status === 403) return { ok: false, problem: NO_ACCESS, needs: { service: "google", reason: "noAccess" } };
   if (result.status === 404) return { ok: false, problem: NOT_FOUND };
   return { ok: false, problem: UNREACHABLE };
 }

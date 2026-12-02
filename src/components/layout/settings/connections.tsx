@@ -8,6 +8,7 @@ import { SettingsPage, Section, Row } from "@/components/settings";
 import { RenderIf } from "@/components/shared/render-if";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Tip } from "@/components/ui/tooltip";
 import { connectService } from "@/lib/connect";
 import { handleError } from "@/lib/handle-error";
 import { useAuthedConvexQuery } from "@/lib/use-authed-query";
@@ -50,13 +51,9 @@ export function ConnectionsSettings({ outcome }: { outcome: "connected" | "faile
           }
         >
           {connections === undefined ? (
-            <Skeleton className="h-7 w-40 rounded-lg bg-component-hover" />
+            <Skeleton className="h-7 w-24 rounded-lg bg-component-hover" />
           ) : google && !google.broken ? (
-            <span className="flex items-center gap-3">
-              <span className="flex items-center gap-1.5 text-body-sm text-fg-secondary">
-                <GoogleIcon className="size-3.5" />
-                {google.account}
-              </span>
+            <Tip label={`Disconnect ${google.account}`} side="top">
               <Button
                 size="sm"
                 variant="outline"
@@ -65,7 +62,7 @@ export function ConnectionsSettings({ outcome }: { outcome: "connected" | "faile
               >
                 Disconnect
               </Button>
-            </span>
+            </Tip>
           ) : (
             <Button
               size="sm"

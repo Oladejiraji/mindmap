@@ -1,7 +1,7 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import { canvasOpValidator, suggestionStatusValidator } from "./lib/canvasOps";
-import { serviceValidator } from "./lib/connections/services";
+import { accessNeedValidator, serviceValidator } from "./lib/connections/services";
 import { nodeDataValidator } from "./nodeTypes";
 
 export const teamSizeValidator = v.union(
@@ -200,12 +200,19 @@ export default defineSchema({
     content: v.string(),
     /** When it was last fetched; 0 before the first. */
     fetchedAt: v.number(),
+    /** When a fetch was last tried, read or not: a doc that keeps failing isn't tried before every reply. */
+    triedAt: v.optional(v.number()),
     /** Why the last fetch failed, if it did. The copy from before stays. */
     problem: v.optional(v.string()),
-    /** The last fetch failed because it's private: connecting this service (as its owner) would read it. */
-    needsConnection: v.optional(serviceValidator),
+    /**
+     * The last fetch failed until its owner acts: connect the service, or
+     * use an account that can open it. A doc added like this waits with no
+     * copy, and is read once they do.
+     */
+    needs: v.optional(accessNeedValidator),
   })
     .index("by_nodeId", ["nodeId"])
+    .index("by_userId", ["userId"])
     .searchIndex("search_content", { searchField: "content", filterFields: ["userId"] }),
 
   /**

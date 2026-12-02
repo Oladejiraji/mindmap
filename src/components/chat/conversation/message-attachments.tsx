@@ -8,7 +8,7 @@ import { routes } from "@/lib/routes";
 import { AttachmentTile, type TileData } from "../attachment-tiles";
 
 /**
- * The files attached to a sent message, as small tiles under it. Each is
+ * The files attached to a sent message, as small tiles above it. Each is
  * a node on the canvas; clicking one shows it there. A file whose node
  * was deleted since isn't shown.
  */
@@ -18,7 +18,7 @@ export function MessageAttachments({ message }: { message: Doc<"messages"> }) {
   const attached = (message.attachments ?? []).flatMap((id) => nodes?.find((n) => n._id === id) ?? []);
   if (attached.length === 0) return null;
   return (
-    <div className="mt-1.5 flex flex-wrap justify-end gap-1.5">
+    <div className="mb-1.5 flex flex-wrap justify-end gap-1.5">
       {attached.map((node) => (
         <MessageAttachment key={node._id} node={node} />
       ))}

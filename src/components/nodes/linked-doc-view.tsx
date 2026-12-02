@@ -4,15 +4,13 @@ import { useState, type ComponentType, type SVGProps } from "react";
 import { useAction } from "convex/react";
 import { RefreshCw } from "lucide-react";
 import { api } from "@convex/api";
-import { SERVICES } from "@convex-lib/connections/services";
 import { PROVIDERS } from "@convex-lib/integrations";
+import { ConnectStatus } from "@/components/connections/connect-card";
 import { PROVIDER_ICONS } from "@/components/integrations/provider-icons";
 import { RenderIf } from "@/components/shared/render-if";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tip } from "@/components/ui/tooltip";
-import { connectService } from "@/lib/connect";
 import { formatRelativeTime } from "@/lib/format-time";
-import { handleError } from "@/lib/handle-error";
 import { showError } from "@/lib/toast";
 import { useAuthedConvexQuery } from "@/lib/use-authed-query";
 import { cn } from "@/lib/utils";
@@ -25,14 +23,13 @@ import type { NodeViewProps } from "./views";
  * focus shows the provider's live preview. Under it, when the chat's copy (what the AI reads, as markdown)
  * was last fetched, and a refresh button. If the last fetch failed, why;
  * for a private doc, to its owner, a button to connect the service that
- * reads it.
+ * reads it (connect-card).
  */
 export function LinkedDocView({ node, mode }: NodeViewProps) {
   const { data: copy } = useAuthedConvexQuery(api.linkedDocs.get, {
     nodeId: node._id,
   });
   const refresh = useAction(api.linkedDocs.refresh);
-  const startConnecting = useAction(api.connections.start);
   const [refreshing, setRefreshing] = useState(false);
   // Bumped by refresh, to load the preview again too.
   const [loads, setLoads] = useState(0);
@@ -54,27 +51,33 @@ export function LinkedDocView({ node, mode }: NodeViewProps) {
     }
   };
 
+  // Only its owner gets `needs`: anyone else sees why it couldn't be read.
+  const needs = copy?.needs ?? null;
+  const ProviderIcon = PROVIDER_ICONS[node.data.provider];
+  // Never read: nothing to show but why.
+  const unread = copy ? !copy.content.trim() : null;
+
+  // Its header already says what it is: the footer is where things stand, and refresh.
   const bar = (
-    <div className="flex shrink-0 items-center gap-1 px-3 py-1.5 text-caption-lg text-fg-tertiary">
-      <Tip
-        label="When the chat's copy was last fetched. It's fetched again before each reply."
-        side="top"
-      >
-        <span className="min-w-0 truncate">
-          {provider.label}
-          <RenderIf condition={!!copy?.fetchedAt}>
-            {" "}
-            · Synced {copy ? formatRelativeTime(copy.fetchedAt) : ""}
-          </RenderIf>
-        </span>
-      </Tip>
+    <div className="flex h-9 shrink-0 items-center gap-1 px-3 text-caption-lg text-fg-tertiary">
+      <RenderIf condition={!!copy?.fetchedAt && !needs && !copy?.problem}>
+        <Tip label="When the chat's copy was last fetched. It's fetched again before each reply." side="top">
+          <span className="min-w-0 truncate">Synced {copy ? formatRelativeTime(copy.fetchedAt) : ""}</span>
+        </Tip>
+      </RenderIf>
+      {/* Read before, but not this time: the copy from before stays, and says so. */}
+      <RenderIf condition={!!copy?.problem && !needs && unread === false}>
+        <Tip label={copy?.problem ?? ""} side="top">
+          <span className="min-w-0 truncate text-destructive">Couldn&rsquo;t refresh</span>
+        </Tip>
+      </RenderIf>
       <Tip label="Refresh" side="top">
         <button
           type="button"
           onClick={onRefresh}
           disabled={refreshing}
           aria-label="Refresh"
-          className="nodrag ml-auto flex size-6 cursor-pointer items-center justify-center rounded-md outline-none hover:bg-component-hover hover:text-fg-primary focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-default"
+          className="nodrag ml-auto flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md outline-none hover:bg-component-hover hover:text-fg-primary focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-default"
         >
           <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} />
         </button>
@@ -82,31 +85,10 @@ export function LinkedDocView({ node, mode }: NodeViewProps) {
     </div>
   );
 
-  const needsConnection = copy?.needsConnection ?? null;
   const problem = (
-    <>
-      <RenderIf condition={!!copy?.problem && !needsConnection}>
-        <p className="shrink-0 px-3 pb-1.5 text-caption-lg text-destructive">{copy?.problem}</p>
-      </RenderIf>
-      <RenderIf condition={!!needsConnection}>
-        <p className="flex shrink-0 items-center gap-1 px-3 pb-1.5 text-caption-lg text-fg-tertiary">
-          Private doc.
-          <button
-            type="button"
-            onClick={() =>
-              needsConnection &&
-              connectService(startConnecting, needsConnection).catch((err) =>
-                handleError(err, "Couldn't start connecting"),
-              )
-            }
-            className="nodrag cursor-pointer text-fg-secondary underline-offset-2 outline-none hover:underline focus-visible:underline"
-          >
-            Connect {needsConnection ? SERVICES[needsConnection].label : ""}
-          </button>
-          to read it.
-        </p>
-      </RenderIf>
-    </>
+    <RenderIf condition={!!copy?.problem && !needs}>
+      <p className="shrink-0 px-3 pb-1.5 text-caption-lg text-destructive">{copy?.problem}</p>
+    </RenderIf>
   );
 
   if (mode === "focus") {
@@ -125,7 +107,21 @@ export function LinkedDocView({ node, mode }: NodeViewProps) {
 
   return (
     <div className="flex h-full flex-col overflow-hidden rounded-lg bg-background shadow-node-inset">
-      {copy ? (
+      {needs ? (
+        // Can't be read until its owner acts: its mark, and under it what's wrong and the fix.
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 bg-background">
+          <ProviderIcon className="size-8" />
+          <ConnectStatus needs={needs} />
+        </div>
+      ) : copy?.problem && unread ? (
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 bg-background">
+          <ProviderIcon className="size-8" />
+          <span className="flex max-w-full flex-col items-center gap-0.5 px-4 text-center">
+            <span className="text-body-sm font-medium text-fg-primary">Can&rsquo;t be read</span>
+            <span className="line-clamp-3 text-caption-lg text-fg-tertiary">{copy.problem}</span>
+          </span>
+        </div>
+      ) : copy ? (
         <PageThumbnail
           key={version}
           src={provider.thumbnailUrl(node.data.externalId, version)}
@@ -138,7 +134,6 @@ export function LinkedDocView({ node, mode }: NodeViewProps) {
           <Skeleton className="h-3 w-1/2 rounded bg-component-hover" />
         </div>
       )}
-      {problem}
       {bar}
     </div>
   );
