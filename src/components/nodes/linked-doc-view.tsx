@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useState, type ComponentType, type SVGProps } from "react";
 import { useAction } from "convex/react";
 import { RefreshCw } from "lucide-react";
 import { api } from "@convex/api";
 import { PROVIDERS } from "@convex-lib/integrations";
+import { PROVIDER_ICONS } from "@/components/integrations/provider-icons";
 import { RenderIf } from "@/components/shared/render-if";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tip } from "@/components/ui/tooltip";
@@ -14,15 +15,11 @@ import { useAuthedConvexQuery } from "@/lib/use-authed-query";
 import { cn } from "@/lib/utils";
 import type { NodeViewProps } from "./views";
 
-/** How wide the provider draws its page, in CSS pixels: a US Letter page at 96dpi. */
-const PAGE_WIDTH = 816;
-
 /**
- * A linked doc (a Google Doc…), as the provider shows it: its own preview,
- * in an iframe, scaled down to the card and ignoring the pointer, so the
- * canvas still drags and zooms. Opening it goes to the provider (meta's
- * `opensAt`), not full screen; a link to it in focus still shows the
- * preview. Under it, when the chat's copy (what the AI reads, as markdown)
+ * A linked doc (a Google Doc…), as the provider shows it: in its card, a
+ * picture of its first page (the provider's thumbnail). Opening it goes
+ * to the provider (meta's `opensAt`), not full screen; a link to it in
+ * focus shows the provider's live preview. Under it, when the chat's copy (what the AI reads, as markdown)
  * was last fetched, and a refresh button. If the last fetch failed, why.
  */
 export function LinkedDocView({ node, mode }: NodeViewProps) {
@@ -34,6 +31,8 @@ export function LinkedDocView({ node, mode }: NodeViewProps) {
   if (node.data.type !== "linkedDoc") return null;
   const provider = PROVIDERS[node.data.provider];
   const previewUrl = provider.previewUrl(node.data.externalId);
+  // Changes only when the doc's text does, so its picture is fetched again then, not on every sync.
+  const version = copy ? hashOf(copy.content) : undefined;
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -91,7 +90,19 @@ export function LinkedDocView({ node, mode }: NodeViewProps) {
 
   return (
     <div className="flex h-full flex-col overflow-hidden rounded-lg bg-background shadow-node-inset">
-      <ScaledPage key={loads} src={previewUrl} title={node.title} />
+      {copy ? (
+        <PageThumbnail
+          key={version}
+          src={provider.thumbnailUrl(node.data.externalId, version)}
+          title={node.title}
+          icon={PROVIDER_ICONS[node.data.provider]}
+        />
+      ) : (
+        <div aria-hidden className="flex min-h-0 flex-1 flex-col gap-2 p-4">
+          <Skeleton className="h-3 w-3/4 rounded bg-component-hover" />
+          <Skeleton className="h-3 w-1/2 rounded bg-component-hover" />
+        </div>
+      )}
       {problem}
       {bar}
     </div>
@@ -121,34 +132,43 @@ function Preview({ src, title, className, style }: { src: string; title: string;
 }
 
 /**
- * The preview laid out at page width and zoomed to the card's width, so it
- * reads as the page in small. CSS zoom, not a transform: the browser draws
- * the page at its final size, so the text stays sharp rather than being
- * shrunk from a bigger picture. It ignores the pointer: the card drags and
- * opens as usual.
+ * A picture of the page's first page, filling the box from the top: the
+ * provider's thumbnail, an image, so the browser caches it. A placeholder
+ * until it loads; the provider's mark if it can't (the doc went private).
  */
-function ScaledPage({ src, title }: { src: string; title: string }) {
-  const [box, setBox] = useState({ width: 0, height: 0 });
-  // The card's own size (unaffected by the canvas's zoom), kept as it's resized.
-  const measure = useCallback((el: HTMLDivElement | null) => {
-    if (!el) return;
-    const observer = new ResizeObserver(([entry]) =>
-      setBox({ width: entry.contentRect.width, height: entry.contentRect.height }),
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-  const scale = box.width / PAGE_WIDTH;
+export function PageThumbnail({ src, title, icon: Icon }: { src: string; title: string; icon: ComponentType<SVGProps<SVGSVGElement>> }) {
+  const [state, setState] = useState<"loading" | "loaded" | "failed">("loading");
   return (
-    <div ref={measure} className="pointer-events-none relative min-h-0 flex-1 overflow-hidden">
-      <RenderIf condition={box.width > 0}>
-        <Preview
+    <div className="relative min-h-0 flex-1 overflow-hidden bg-white">
+      <RenderIf condition={state !== "failed"}>
+        {/* eslint-disable-next-line @next/next/no-img-element -- the provider's image; next/image needs known hosts and sizes */}
+        <img
           src={src}
-          title={title}
-          className="inset-auto top-0 left-0"
-          style={{ width: PAGE_WIDTH, height: box.height / scale, zoom: scale }}
+          alt={title}
+          draggable={false}
+          onLoad={() => setState("loaded")}
+          onError={() => setState("failed")}
+          className="size-full object-cover object-top"
         />
+      </RenderIf>
+      <RenderIf condition={state === "loading"}>
+        <div aria-hidden className="absolute inset-0 flex flex-col gap-2 bg-background p-4">
+          <Skeleton className="h-3 w-3/4 rounded bg-component-hover" />
+          <Skeleton className="h-3 w-1/2 rounded bg-component-hover" />
+        </div>
+      </RenderIf>
+      <RenderIf condition={state === "failed"}>
+        <div className="flex size-full items-center justify-center bg-background">
+          <Icon className="size-8" />
+        </div>
       </RenderIf>
     </div>
   );
+}
+
+/** A short hash of a string, to tell versions of a doc apart. */
+function hashOf(text: string): number {
+  let hash = 0;
+  for (let i = 0; i < text.length; i++) hash = (Math.imul(31, hash) + text.charCodeAt(i)) | 0;
+  return hash >>> 0;
 }
