@@ -24,7 +24,7 @@ import { cn } from "@/lib/utils";
 /*
  * What the AI suggested, under the reply that made it: why, then each
  * change (a new node, a connection, edits to a document), each of which
- * can be skipped. Accept and Reject answer it; Preview shows it on the
+ * can be skipped. A new node's connection to this chat is part of its row. Accept and Reject answer it; Preview shows it on the
  * canvas (new nodes as ghosts, edits in their documents). Once answered,
  * it's one line, so the chat stays a conversation.
  */
@@ -196,7 +196,9 @@ function describe(change: Change): { icon: ReactNode; title: string; detail?: Re
     case "create": {
       const Icon = NODE_META[change.type].icon;
       const kind = `New ${NODE_META[change.type].label.toLowerCase()}`;
-      return { icon: <Icon />, title: change.title, detail: kind, label: `${kind} ${change.title}` };
+      const link = change.linked === "readsIt" ? "this chat reads it" : change.linked === "readsChat" ? "reads this chat" : null;
+      const detail = link ? `${kind} · ${link}` : kind;
+      return { icon: <Icon />, title: change.title, detail, label: `${detail}: ${change.title}` };
     }
     case "connect":
       return {

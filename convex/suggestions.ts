@@ -17,7 +17,14 @@ import { checkConnection, insertNode } from "./lib/graph";
 
 /** One change in a suggestion, as the user sees it in the chat. */
 export type ChangeView =
-  | { index: number; kind: "create"; type: "chat" | "document"; title: string }
+  | {
+      index: number;
+      kind: "create";
+      type: "chat" | "document";
+      title: string;
+      /** Connected to the chat that suggested it: it reads the new node, or the new node reads it. */
+      linked?: "readsIt" | "readsChat";
+    }
   | { index: number; kind: "connect"; from: string; to: string }
   | { index: number; kind: "edit"; title: string; changes: DocumentChange[] };
 
@@ -49,14 +56,17 @@ export const listByNode = userQuery({
     const views: SuggestionView[] = [];
     for (const suggestion of suggestions) {
       const state = await suggestionState(ctx, suggestion);
-      const kept = keptOps(suggestion.ops, suggestion.skipped ?? []).length;
+      // Counted as the user saw them: a folded connection is part of its new node.
+      const folded = suggestion.ops.filter((op) => foldInto(op, node._id)).length;
+      const kept = keptOps(suggestion.ops, suggestion.skipped ?? []).filter(({ op }) => !foldInto(op, node._id)).length;
+      const total = suggestion.ops.length - folded;
       views.push({
         _id: suggestion._id,
         messageId: suggestion.messageId,
         reason: suggestion.reason,
         state,
-        changes: state === "pending" ? await describe(ctx, suggestion.ops) : null,
-        ...(state === "accepted" && kept < suggestion.ops.length && { kept: { count: kept, of: suggestion.ops.length } }),
+        changes: state === "pending" ? await describe(ctx, suggestion.ops, node._id) : null,
+        ...(state === "accepted" && kept < total && { kept: { count: kept, of: total } }),
       });
     }
     return views;
@@ -216,13 +226,32 @@ async function connect(
   return await ctx.db.insert("edges", { projectId: from.projectId, userId: ctx.userId, from: from._id, to: to._id });
 }
 
-/** A suggestion's changes in words, naming nodes by title. */
-async function describe(ctx: QueryCtx, ops: CanvasOp[]): Promise<ChangeView[]> {
+/**
+ * A connection between a new node and the chat that suggested it: part of
+ * the new node, not a change of its own ("this chat reads it"). Skipping
+ * the node drops it too (keptOps).
+ */
+function foldInto(op: CanvasOp, chatId: Id<"nodes">): { ref: string; linked: "readsIt" | "readsChat" } | null {
+  if (op.op !== "connect") return null;
+  if ("ref" in op.from && "node" in op.to && op.to.node === chatId) return { ref: op.from.ref, linked: "readsIt" };
+  if ("node" in op.from && op.from.node === chatId && "ref" in op.to) return { ref: op.to.ref, linked: "readsChat" };
+  return null;
+}
+
+/** A suggestion's changes in words, naming nodes by title, with connections to `chatId` folded into their new nodes. */
+async function describe(ctx: QueryCtx, ops: CanvasOp[], chatId: Id<"nodes">): Promise<ChangeView[]> {
   const titles = new Map(ops.flatMap((op) => (op.op === "create" ? [[op.ref, op.title] as const] : [])));
   const title = async (ref: NodeRef) => ("ref" in ref ? (titles.get(ref.ref) ?? ref.ref) : ((await ctx.db.get(ref.node))?.title ?? "A node"));
+  const links = new Map(ops.flatMap((op) => {
+    const fold = foldInto(op, chatId);
+    return fold ? [[fold.ref, fold.linked] as const] : [];
+  }));
   const views: ChangeView[] = [];
   for (const [index, op] of ops.entries()) {
-    if (op.op === "create") views.push({ index, kind: "create", type: op.type, title: op.title });
+    if (op.op === "create") {
+      const linked = links.get(op.ref);
+      views.push({ index, kind: "create", type: op.type, title: op.title, ...(linked && { linked }) });
+    } else if (foldInto(op, chatId)) continue;
     else if (op.op === "connect") views.push({ index, kind: "connect", from: await title(op.from), to: await title(op.to) });
     else {
       const document = await documentOf(ctx, op.nodeId);
