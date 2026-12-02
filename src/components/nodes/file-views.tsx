@@ -15,25 +15,37 @@ import type { NodeViewProps } from "./views";
 
 /** The file's URL, while it loads, and once it's there. */
 function useFileUrl(node: NodeViewProps["node"]) {
-  const { data: url } = useAuthedConvexQuery(api.files.url, { nodeId: node._id });
+  const { data: url } = useAuthedConvexQuery(api.files.url, {
+    nodeId: node._id,
+  });
   return url;
 }
 
 export function ImageView({ node, mode }: NodeViewProps) {
   const url = useFileUrl(node);
-  if (!url) return <Skeleton className="size-full rounded-lg bg-component-hover" />;
+  if (!url)
+    return <Skeleton className="size-full rounded-lg bg-component-hover" />;
 
   if (mode === "focus") {
     return (
       <div className="flex size-full items-center justify-center p-6">
         {/* eslint-disable-next-line @next/next/no-img-element -- a stored file of any size; next/image needs known hosts and sizes */}
-        <img src={url} alt={node.title} className="max-h-full max-w-full rounded-lg object-contain shadow-default" />
+        <img
+          src={url}
+          alt={node.title}
+          className="max-h-full max-w-full rounded-lg object-contain shadow-default"
+        />
       </div>
     );
   }
   return (
     // eslint-disable-next-line @next/next/no-img-element -- as above
-    <img src={url} alt={node.title} draggable={false} className="size-full rounded-lg object-cover" />
+    <img
+      src={url}
+      alt={node.title}
+      draggable={false}
+      className="size-full rounded-lg object-cover"
+    />
   );
 }
 
@@ -45,7 +57,10 @@ export function PdfView({ node, mode }: NodeViewProps) {
 /** Full screen: the PDF in the browser's own viewer. */
 function PdfFile({ node }: Pick<NodeViewProps, "node">) {
   const url = useFileUrl(node);
-  if (!url) return <Skeleton className="m-6 h-[calc(100%-3rem)] rounded-lg bg-component-hover" />;
+  if (!url)
+    return (
+      <Skeleton className="m-6 h-[calc(100%-3rem)] rounded-lg bg-component-hover" />
+    );
   return <iframe src={url} title={node.title} className="size-full border-0" />;
 }
 
@@ -57,9 +72,14 @@ function PdfFile({ node }: Pick<NodeViewProps, "node">) {
 function PdfCard({ node }: Pick<NodeViewProps, "node">) {
   const data = node.data.type === "pdf" ? node.data : null;
   const hasPreview = !!data?.previewStorageId;
-  const { data: previewUrl } = useAuthedConvexQuery(api.files.previewUrl, hasPreview ? { nodeId: node._id } : "skip");
+  const { data: previewUrl } = useAuthedConvexQuery(
+    api.files.previewUrl,
+    hasPreview ? { nodeId: node._id } : "skip",
+  );
   const pages = data?.pageCount;
-  const facts = pages ? `${pages} ${pages === 1 ? "page" : "pages"}` : `PDF · ${formatBytes(data?.bytes ?? 0)}`;
+  const facts = pages
+    ? `${pages} ${pages === 1 ? "page" : "pages"}`
+    : `PDF · ${formatBytes(data?.bytes ?? 0)}`;
 
   if (!hasPreview) {
     return (
@@ -73,7 +93,12 @@ function PdfCard({ node }: Pick<NodeViewProps, "node">) {
     <div className="relative h-full overflow-hidden rounded-lg bg-white shadow-border">
       {previewUrl ? (
         // eslint-disable-next-line @next/next/no-img-element -- a stored file; next/image needs known hosts and sizes
-        <img src={previewUrl} alt={`First page of ${node.title}`} draggable={false} className="size-full object-cover object-top" />
+        <img
+          src={previewUrl}
+          alt={`First page of ${node.title}`}
+          draggable={false}
+          className="size-full object-cover object-top"
+        />
       ) : (
         <Skeleton className="size-full bg-component-hover" />
       )}
