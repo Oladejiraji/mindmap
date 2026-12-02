@@ -37,6 +37,16 @@ export const linkedDocType: NodeTypeDef = {
     if (!content) return `(Can't be read yet: ${copy.problem})`;
     return `(Couldn't be read again just now, so this copy may be out of date: ${copy.problem})\n\n${content}`;
   },
+  toEditable: async (ctx, node) => {
+    const copy = await ctx.db
+      .query("linkedDocs")
+      .withIndex("by_nodeId", (q) => q.eq("nodeId", node._id))
+      .unique();
+    // Only as last read: if the latest read failed, it may have moved on.
+    if (!copy?.editable || copy.problem) return null;
+    const { blocks, revisionId, before, after } = copy.editable;
+    return { blocks: blocks.map((block) => block.text), revision: revisionId, before, after };
+  },
   purge: async (ctx, node) => {
     const copy = await ctx.db
       .query("linkedDocs")

@@ -29,7 +29,10 @@ export async function GET(request: NextRequest, ctx: RouteContext<"/api/connect/
     return failed(returnTo);
   }
   try {
-    const { connected, returnTo } = await fetchAuthAction(api.connections.finish, { service, state, code });
+    const { connected, returnTo, missingAccess } = await fetchAuthAction(api.connections.finish, { service, state, code });
+    if (missingAccess) {
+      return redirectTo(returnTo === POPUP_DONE ? `${POPUP_DONE}?error=access` : `${routes.settingsConnections}?error=access`);
+    }
     if (!connected || !returnTo) return failed(returnTo);
     const back = new URL(returnTo, request.nextUrl.origin);
     if (back.pathname === routes.settingsConnections) back.searchParams.set("connected", service);

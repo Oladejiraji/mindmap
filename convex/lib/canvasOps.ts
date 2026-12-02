@@ -35,6 +35,14 @@ export const canvasOpValidator = v.union(
     baseVersion: v.number(),
     edits: v.array(documentEditValidator),
   }),
+  v.object({
+    op: v.literal("editLinkedDoc"),
+    nodeId: v.id("nodes"),
+    /** The doc's version when the AI read it: if it's moved on, the edit is out of date. */
+    revision: v.string(),
+    /** Edits to its numbered paragraphs (its copy's `editable` blocks). */
+    edits: v.array(documentEditValidator),
+  }),
 );
 export type CanvasOp = Infer<typeof canvasOpValidator>;
 
@@ -43,6 +51,7 @@ export const unplacedOpValidator = v.union(
   canvasOpValidator.members[0].omit("position"),
   canvasOpValidator.members[1],
   canvasOpValidator.members[2],
+  canvasOpValidator.members[3],
 );
 export type UnplacedOp = Infer<typeof unplacedOpValidator>;
 
@@ -58,17 +67,30 @@ export type SuggestionState = Doc<"suggestions">["status"] | "out_of_date";
 
 /**
  * Where a suggestion stands: as stored, except a waiting one whose
- * document edits were made against a version that's since moved on is
- * out of date (it can't be accepted, only dismissed).
+ * edits (to a document, or a linked doc) were made against a version
+ * that's since moved on is out of date (it can't be accepted, only
+ * dismissed).
  */
 export async function suggestionState(ctx: QueryCtx, suggestion: Doc<"suggestions">): Promise<SuggestionState> {
   if (suggestion.status !== "pending") return suggestion.status;
   for (const op of suggestion.ops) {
-    if (op.op !== "editDocument") continue;
-    const document = await documentOf(ctx, op.nodeId);
-    if (!document || document.version !== op.baseVersion) return "out_of_date";
+    if (op.op === "editDocument") {
+      const document = await documentOf(ctx, op.nodeId);
+      if (!document || document.version !== op.baseVersion) return "out_of_date";
+    } else if (op.op === "editLinkedDoc") {
+      const copy = await linkedCopyOf(ctx, op.nodeId);
+      if (copy?.editable?.revisionId !== op.revision) return "out_of_date";
+    }
   }
   return "pending";
+}
+
+/** A linked doc's copy (its markdown, and its editable paragraphs if it has them). */
+export async function linkedCopyOf(ctx: QueryCtx, nodeId: Doc<"nodes">["_id"]) {
+  return await ctx.db
+    .query("linkedDocs")
+    .withIndex("by_nodeId", (q) => q.eq("nodeId", nodeId))
+    .unique();
 }
 
 

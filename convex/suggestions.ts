@@ -2,8 +2,19 @@ import { ConvexError, v } from "convex/values";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { findNode, requireNode, requireProject } from "./lib/access";
-import { keptOps, suggestionState, type CanvasOp, type NodeRef, type SuggestionState } from "./lib/canvasOps";
-import { applyEdits, describeEdits, DocumentEditError, previewEdits, type DocumentChange, type PreviewBlock } from "./lib/document";
+import { internal } from "./_generated/api";
+import { keptOps, linkedCopyOf, suggestionState, type CanvasOp, type NodeRef, type SuggestionState } from "./lib/canvasOps";
+import {
+  applyEdits,
+  describeBlockEdits,
+  describeEdits,
+  DocumentEditError,
+  previewEdits,
+  type DocumentChange,
+  type PreviewBlock,
+} from "./lib/document";
+import type { AccessNeed } from "./lib/connections/services";
+import { PROVIDERS } from "./lib/integrations";
 import { documentOf, writeDocument } from "./lib/documentRows";
 import { userMutation, userQuery } from "./lib/functions";
 import { checkConnection, insertNode } from "./lib/graph";
@@ -13,6 +24,8 @@ import { checkConnection, insertNode } from "./lib/graph";
  * nodes, connections, document edits). The user accepts all, some or none
  * of a suggestion's changes, or rejects it. Accepting applies the kept
  * changes in one transaction, so the canvas never ends up half-changed.
+ * Edits to a linked doc (a Google Doc…) are applied right after, at the
+ * provider (linkedDocs.applyEdits); `applied` says how that went.
  */
 
 /** One change in a suggestion, as the user sees it in the chat. */
@@ -26,7 +39,14 @@ export type ChangeView =
       linked?: "readsIt" | "readsChat";
     }
   | { index: number; kind: "connect"; from: string; to: string }
-  | { index: number; kind: "edit"; title: string; changes: DocumentChange[] };
+  | {
+      index: number;
+      kind: "edit";
+      title: string;
+      changes: DocumentChange[];
+      /** Edits to a linked doc: the service they're applied with, which must allow editing. */
+      service?: AccessNeed["service"];
+    };
 
 export type SuggestionView = {
   _id: Id<"suggestions">;
@@ -37,6 +57,8 @@ export type SuggestionView = {
   changes: ChangeView[] | null;
   /** Accepted in part: how many of its changes were kept. */
   kept?: { count: number; of: number };
+  /** Its accepted edits to linked docs, being applied at the provider, or how that went. */
+  applied?: Doc<"suggestions">["applied"];
 };
 
 const MAX_SUGGESTIONS = 500;
@@ -67,6 +89,7 @@ export const listByNode = userQuery({
         state,
         changes: state === "pending" ? await describe(ctx, suggestion.ops, node._id) : null,
         ...(state === "accepted" && kept < total && { kept: { count: kept, of: total } }),
+        ...(suggestion.applied && { applied: suggestion.applied }),
       });
     }
     return views;
@@ -100,7 +123,8 @@ export const pendingByProject = userQuery({
       for (const [index, op] of suggestion.ops.entries()) {
         if (op.op === "create") view.creates.push({ index, ...op });
         else if (op.op === "connect") view.connects.push({ index, from: op.from, to: op.to });
-        else {
+        // A linked doc has no copy on the canvas to preview edits in.
+        else if (op.op === "editDocument") {
           const document = await documentOf(ctx, op.nodeId);
           if (document) view.edits.push({ index, nodeId: op.nodeId, preview: previewEdits(document.content, op.edits) });
         }
@@ -134,10 +158,19 @@ export const accept = userMutation({
 
     // Every edit kept must still apply to the document as it is now.
     for (const { op } of kept) {
-      if (op.op !== "editDocument") continue;
-      const document = await documentOf(ctx, op.nodeId);
-      if (!document || document.version !== op.baseVersion) {
-        throw new ConvexError({ code: "OUT_OF_DATE", message: "A document changed since this was suggested" });
+      if (op.op === "editDocument") {
+        const document = await documentOf(ctx, op.nodeId);
+        if (!document || document.version !== op.baseVersion) {
+          throw new ConvexError({ code: "OUT_OF_DATE", message: "A document changed since this was suggested" });
+        }
+      } else if (op.op === "editLinkedDoc") {
+        const linked = await ctx.db.get(op.nodeId);
+        const copy = await linkedCopyOf(ctx, op.nodeId);
+        if (!linked || linked.deletedAt || copy?.editable?.revisionId !== op.revision) {
+          throw new ConvexError({ code: "OUT_OF_DATE", message: "A document changed since this was suggested" });
+        }
+        // They're made with its owner's account (see the collaboration review).
+        if (linked.userId !== ctx.userId) throw new ConvexError("Only the doc's owner can apply edits to it");
       }
     }
 
@@ -161,6 +194,9 @@ export const accept = userMutation({
       } else if (op.op === "connect") {
         const edge = await connect(ctx, made, op.from, op.to);
         if (edge) accepted.edges.push(edge);
+      } else if (op.op === "editLinkedDoc") {
+        // Applied at the provider right after (below).
+        continue;
       } else {
         const document = (await documentOf(ctx, op.nodeId))!;
         let content;
@@ -175,7 +211,13 @@ export const accept = userMutation({
       }
     }
 
-    await ctx.db.patch(suggestion._id, { status: "accepted", ...(skip.length > 0 && { skipped: skip }) });
+    const toApply = kept.some(({ op }) => op.op === "editLinkedDoc");
+    await ctx.db.patch(suggestion._id, {
+      status: "accepted",
+      ...(skip.length > 0 && { skipped: skip }),
+      ...(toApply && { applied: { state: "applying" as const } }),
+    });
+    if (toApply) await ctx.scheduler.runAfter(0, internal.linkedDocs.applyEdits, { suggestionId: suggestion._id });
     await ctx.db.patch(node.projectId, { updatedAt: Date.now() });
     return accepted;
   },
@@ -253,7 +295,19 @@ async function describe(ctx: QueryCtx, ops: CanvasOp[], chatId: Id<"nodes">): Pr
       views.push({ index, kind: "create", type: op.type, title: op.title, ...(linked && { linked }) });
     } else if (foldInto(op, chatId)) continue;
     else if (op.op === "connect") views.push({ index, kind: "connect", from: await title(op.from), to: await title(op.to) });
-    else {
+    else if (op.op === "editLinkedDoc") {
+      const copy = await linkedCopyOf(ctx, op.nodeId);
+      const node = await ctx.db.get(op.nodeId);
+      const blocks = copy?.editable?.blocks.map((block) => block.text);
+      const service = node?.data.type === "linkedDoc" ? PROVIDERS[node.data.provider].connection : undefined;
+      views.push({
+        index,
+        kind: "edit",
+        title: await title({ node: op.nodeId }),
+        changes: blocks ? describeBlockEdits(blocks, op.edits) : [],
+        ...(service && { service }),
+      });
+    } else {
       const document = await documentOf(ctx, op.nodeId);
       views.push({
         index,

@@ -21,6 +21,15 @@ export const accessNeedValidator = v.object({
 });
 export type AccessNeed = Infer<typeof accessNeedValidator>;
 
+/**
+ * Whether the user granted what Mindmap needs there. A consent screen can
+ * let them untick it (Google's checkboxes): signing in succeeds anyway,
+ * with no access.
+ */
+export function grantsAccess(service: Service, granted: string[]): boolean {
+  return service.required.every((scope) => granted.includes(scope));
+}
+
 export type Service = {
   /** Its name, in settings and on "Connect …" buttons. */
   label: string;
@@ -28,8 +37,10 @@ export type Service = {
   tokenUrl: string;
   /** Where a token is revoked on disconnect, if the service has one. */
   revokeUrl?: string;
-  /** What Mindmap asks for. As little as it needs. */
+  /** What Mindmap asks for. */
   scopes: string[];
+  /** Of those, what has to be granted for the connection to be any use. */
+  required: string[];
   /** Extra sign-in parameters (offline access…). */
   authParams?: Record<string, string>;
   /** Env vars holding its OAuth client's id and secret. */
@@ -55,11 +66,14 @@ export const SERVICES: Record<ServiceName, Service> = {
     authUrl: "https://accounts.google.com/o/oauth2/v2/auth",
     tokenUrl: "https://oauth2.googleapis.com/token",
     revokeUrl: "https://oauth2.googleapis.com/revoke",
-    // Reading Docs only, for now: editing will ask for `documents` when it comes.
-    scopes: ["openid", "email", "https://www.googleapis.com/auth/documents.readonly"],
+    // Google Docs, read and write: one connection reads private docs and makes the edits you accept.
+    scopes: ["openid", "email", "https://www.googleapis.com/auth/documents"],
+    required: ["https://www.googleapis.com/auth/documents"],
     // Google's account picker every time, so the account is chosen, not whichever the browser is on;
-    // consent every time, so a reconnect gets a new refresh token (offline).
-    authParams: { access_type: "offline", prompt: "select_account consent", include_granted_scopes: "true" },
+    // consent every time, so a reconnect gets a new refresh token (offline). Not `include_granted_scopes`:
+    // it would add permissions granted before, and with more than one beyond sign-in Google shows them as
+    // checkboxes that can be left unticked. With Docs alone it's a plain Allow.
+    authParams: { access_type: "offline", prompt: "select_account consent" },
     clientIdEnv: "GOOGLE_DOCS_CLIENT_ID",
     clientSecretEnv: "GOOGLE_DOCS_CLIENT_SECRET",
     accountOf: (tokens) => emailInIdToken(tokens.id_token) ?? "Google account",

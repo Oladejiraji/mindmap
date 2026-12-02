@@ -2,6 +2,8 @@ import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import { canvasOpValidator, suggestionStatusValidator } from "./lib/canvasOps";
 import { accessNeedValidator, serviceValidator } from "./lib/connections/services";
+import { editableDocValidator } from "./lib/integrations/types";
+import { providerValidator } from "./lib/integrations";
 import { nodeDataValidator } from "./nodeTypes";
 
 export const teamSizeValidator = v.union(
@@ -40,6 +42,19 @@ export const invitationStatusValidator = v.union(
   v.literal("accepted"),
   v.literal("declined"),
 );
+
+/**
+ * A linked doc a reply needs edit access to: which, what it's called, its
+ * provider and service, and whether the reply suggested edits to it anyway
+ * (dropped), rather than asking.
+ */
+export const editAccessNeedValidator = v.object({
+  nodeId: v.id("nodes"),
+  title: v.string(),
+  provider: providerValidator,
+  service: v.optional(serviceValidator),
+  attempted: v.boolean(),
+});
 
 /** A web page a reply read: its title, if it had one, or that it couldn't be read. */
 export const pageReadValidator = v.object({
@@ -202,6 +217,12 @@ export default defineSchema({
     fetchedAt: v.number(),
     /** When a fetch was last tried, read or not: a doc that keeps failing isn't tried before every reply. */
     triedAt: v.optional(v.number()),
+    /** Its owner asked to edit it: read through their connection from then on, public or not. */
+    editing: v.optional(v.boolean()),
+    /** Being edited, the last read as its owner failed (it read as public, read-only): why. */
+    editProblem: v.optional(v.string()),
+    /** Read through its owner's connection: the copy as the AI edits it. Gone once it's read any other way. */
+    editable: v.optional(editableDocValidator),
     /** Why the last fetch failed, if it did. The copy from before stays. */
     problem: v.optional(v.string()),
     /**
@@ -284,6 +305,13 @@ export default defineSchema({
      * what the AI reads; stopped ones stay in.
      */
     interrupted: v.optional(v.union(v.literal("failed"), v.literal("stopped"))),
+    /**
+     * Linked docs the reply needs edit access to: asked for, or ones it
+     * suggested edits to anyway. Shown under it as a card to allow it.
+     */
+    needsEditAccess: v.optional(
+      v.array(editAccessNeedValidator),
+    ),
     /** The web pages a reply read, in order, including ones it couldn't. */
     pages: v.optional(v.array(pageReadValidator)),
     /** While streaming: the URL it's reading now. Cleared when the read ends. */
@@ -304,6 +332,13 @@ export default defineSchema({
     reason: v.string(),
     ops: v.array(canvasOpValidator),
     status: suggestionStatusValidator,
+    /**
+     * Accepted edits to linked docs (a Google Doc…) are applied after, at
+     * the provider: how that went. Absent if it had none.
+     */
+    applied: v.optional(
+      v.object({ state: v.union(v.literal("applying"), v.literal("done"), v.literal("failed")), problem: v.optional(v.string()) }),
+    ),
     /** Accepted without these ops (indices into `ops`). */
     skipped: v.optional(v.array(v.number())),
   })

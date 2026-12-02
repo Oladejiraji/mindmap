@@ -5,8 +5,14 @@ import type { NextRequest } from "next/server";
  * once connected, closes itself. The page that opened it updates live.
  */
 export function GET(request: NextRequest) {
-  const failed = request.nextUrl.searchParams.has("error");
-  const message = failed ? "Couldn't connect. Close this window and try again." : "Connected. You can close this window.";
+  const error = request.nextUrl.searchParams.get("error");
+  const failed = error !== null;
+  const message =
+    error === "access"
+      ? "Mindmap needs access to your Google Docs. Close this window, connect again, and tick the box for Google Docs."
+      : failed
+        ? "Couldn't connect. Close this window and try again."
+        : "Connected. You can close this window.";
   const html = `<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${failed ? "Couldn't connect" : "Connected"} · Mindmap</title>

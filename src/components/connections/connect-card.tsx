@@ -3,7 +3,7 @@
 import { useState, type ReactNode } from "react";
 import { useAction } from "convex/react";
 import { X } from "lucide-react";
-import type { Id } from "@convex/dataModel";
+import type { Doc, Id } from "@convex/dataModel";
 import { api } from "@convex/api";
 import { SERVICES, type AccessNeed } from "@convex-lib/connections/services";
 import { PROVIDERS, type ProviderName } from "@convex-lib/integrations";
@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { connectService } from "@/lib/connect";
 import { handleError } from "@/lib/handle-error";
 import { useAuthedConvexQuery } from "@/lib/use-authed-query";
+import { cn } from "@/lib/utils";
 
 /*
  * What a linked doc its owner can't read yet needs, and the one action
@@ -210,4 +211,108 @@ export function WaitingDocs({
     );
   }
   return null;
+}
+
+/**
+ * Under a reply that needs edit access to linked docs (it asked, or
+ * suggested edits to them anyway): a card to connect their service. Once
+ * connected it stays, and its button sends "Use Google Docs for this", so
+ * the AI picks the request back up with the docs now editable (asking to
+ * edit them marked them to be read as their owner). Only the latest
+ * reply's card has the button (`onUse`).
+ */
+export function EditAccessCard({ message, onUse }: { message: Doc<"messages">; onUse?: (content: string) => Promise<void> }) {
+  const docs = message.needsEditAccess ?? [];
+  const { data: connections } = useAuthedConvexQuery(api.connections.list, {});
+  const { data: states } = useAuthedConvexQuery(
+    api.linkedDocs.editStateOf,
+    docs.length > 0 ? { nodeIds: docs.map((doc) => doc.nodeId) } : "skip",
+  );
+  const start = useAction(api.connections.start);
+  const [busy, setBusy] = useState(false);
+  const first = docs[0];
+  if (!first) return null;
+  const service = docs.find((doc) => doc.service)?.service;
+  const connection = service ? connections?.find((c) => c.service === service) : undefined;
+  const connected = !!connection && !connection.broken;
+  const provider = PROVIDERS[first.provider];
+  const Icon = PROVIDER_ICONS[first.provider];
+  const one = docs.length === 1;
+  const titles = docs.map((doc) => doc.title).join(" and ");
+  const has = (state: string) => states?.some((s) => s.state === state) ?? false;
+  const stage = editStage({ service: !!service, connected, states, has });
+  const problem = states?.find((s) => s.state === "failed")?.problem;
+
+  const run = (work: () => Promise<unknown>, message: string) => {
+    setBusy(true);
+    work()
+      .catch((err) => handleError(err, message))
+      .finally(() => setBusy(false));
+  };
+  const connect = () => service && run(() => connectService(start, service), "Couldn't start connecting");
+  const use = () => onUse && run(() => onUse(`Use ${provider.label} for this`), "Couldn't send it");
+
+  const status: Record<EditStage, string> = {
+    unsupported: `Mindmap can't edit ${titles}.`,
+    notYours: `Only ${one ? "its owner" : "their owners"} can edit ${titles}.`,
+    connect: `${titles} ${one ? "is" : "are"} read-only until you connect.`,
+    pending: `Connected. Getting ${titles} ready to edit…`,
+    failed: problem ?? `Couldn't get ${titles} ready to edit.`,
+    ready: `Connected. ${titles} ${one ? "is" : "are"} ready to edit.`,
+  };
+
+  return (
+    <section
+      aria-label={`Edit ${one ? "this doc" : "these docs"}`}
+      className="mt-2 corner-squircle overflow-hidden rounded-3xl bg-surface-container shadow-border motion-safe:animate-fade-up"
+    >
+      <div className="flex h-10 items-center border-b border-border-default/[0.28] px-4">
+        <p className="text-body-sm text-fg-secondary">
+          {stage === "connect" ? "Connect to edit" : "Edit"} {one ? "this doc" : "these docs"}
+        </p>
+      </div>
+      <div className="flex items-center gap-3 px-4 py-3">
+        <div className="flex min-w-0 flex-1 gap-3">
+          <Icon className="mt-0.5 size-5 shrink-0" />
+          <div className="min-w-0">
+            <p className="text-body-sm font-medium text-fg-primary">{provider.label}</p>
+            <p className={cn("text-caption-lg", stage === "failed" ? "text-destructive" : "text-fg-tertiary")}>{status[stage]}</p>
+          </div>
+        </div>
+        <RenderIf condition={stage === "connect" && connections !== undefined}>
+          <Button size="sm" variant="outline" isLoading={busy} onClick={connect}>
+            Connect
+          </Button>
+        </RenderIf>
+        {/* Once ready: picks the request back up, on the latest reply only. */}
+        <RenderIf condition={(stage === "pending" || stage === "ready") && !!onUse}>
+          <Button size="sm" variant="outline" isLoading={busy || stage === "pending"} disabled={stage !== "ready"} onClick={use}>
+            Use
+          </Button>
+        </RenderIf>
+      </div>
+    </section>
+  );
+}
+
+type EditStage = "unsupported" | "notYours" | "connect" | "pending" | "failed" | "ready";
+
+/** Where a reply's docs stand for editing, most blocking first: one stage for the whole card. */
+function editStage({
+  service,
+  connected,
+  states,
+  has,
+}: {
+  service: boolean;
+  connected: boolean;
+  states: unknown[] | undefined;
+  has: (state: string) => boolean;
+}): EditStage {
+  if (!service) return "unsupported";
+  if (has("notYours")) return "notYours";
+  if (!connected) return "connect";
+  if (states === undefined || has("pending")) return "pending";
+  if (has("failed")) return "failed";
+  return "ready";
 }

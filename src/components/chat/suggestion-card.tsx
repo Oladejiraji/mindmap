@@ -1,15 +1,18 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { useMutation } from "convex/react";
+import { useAction, useMutation } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { ArrowRight, Sparkles } from "lucide-react";
 import { api } from "@convex/api";
+import { SERVICES } from "@convex-lib/connections/services";
 import { useCanvasActions } from "@/components/canvas/canvas-actions";
 import { NODE_META } from "@/components/nodes/meta";
 import { RenderIf } from "@/components/shared/render-if";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { connectService } from "@/lib/connect";
+import { useAuthedConvexQuery } from "@/lib/use-authed-query";
 import { handleError } from "@/lib/handle-error";
 import {
   acceptLabel,
@@ -47,10 +50,12 @@ const chip =
 export function SuggestionCard({ suggestion }: { suggestion: Suggestion }) {
   const actions = useCanvasActions();
   const reject = useMutation(api.suggestions.reject);
-  const [busy, setBusy] = useState<"accept" | "reject" | null>(null);
+  const startConnecting = useAction(api.connections.start);
+  const { data: connections } = useAuthedConvexQuery(api.connections.list, {});
+  const [busy, setBusy] = useState<"accept" | "reject" | "allow" | null>(null);
   const review = useSuggestionReview();
 
-  const answer = (kind: "accept" | "reject", run: () => Promise<unknown>, message: string) => () => {
+  const answer = (kind: "accept" | "reject" | "allow", run: () => Promise<unknown>, message: string) => () => {
     setBusy(kind);
     run()
       .catch((err) => handleError(err, message))
@@ -58,10 +63,12 @@ export function SuggestionCard({ suggestion }: { suggestion: Suggestion }) {
   };
   const dismiss = answer("reject", () => reject({ suggestionId: suggestion._id }), "Couldn't dismiss it");
 
-  // Answered: one line.
+  // Answered: one line, and how applying its edits to a linked doc went.
   if (suggestion.state !== "pending") {
+    const applied = suggestion.applied;
     return (
-      <div className="mt-3 flex min-w-0 items-center gap-1.5 text-caption-lg text-fg-tertiary">
+      <div className="mt-3 flex flex-col gap-1">
+      <div className="flex min-w-0 items-center gap-1.5 text-caption-lg text-fg-tertiary">
         <Sparkles aria-hidden className="size-3.5 shrink-0" />
         <span className="min-w-0 truncate">{suggestion.reason}</span>
         <span aria-hidden>·</span>
@@ -69,6 +76,14 @@ export function SuggestionCard({ suggestion }: { suggestion: Suggestion }) {
           {OUTCOME[suggestion.state]}
           {suggestion.kept && ` ${suggestion.kept.count} of ${suggestion.kept.of}`}
         </span>
+        <RenderIf condition={applied?.state === "applying"}>
+          <span aria-hidden>·</span>
+          <span className="shrink-0 gradient-text-shimmer">Applying to the doc…</span>
+        </RenderIf>
+        <RenderIf condition={applied?.state === "done"}>
+          <span aria-hidden>·</span>
+          <span className="shrink-0">Applied to the doc</span>
+        </RenderIf>
         <RenderIf condition={suggestion.state === "out_of_date"}>
           <button
             type="button"
@@ -80,12 +95,25 @@ export function SuggestionCard({ suggestion }: { suggestion: Suggestion }) {
           </button>
         </RenderIf>
       </div>
+      <RenderIf condition={applied?.state === "failed"}>
+        <p className="pl-5 text-caption-lg text-destructive">Couldn&rsquo;t apply to the doc: {applied?.problem}</p>
+      </RenderIf>
+      </div>
     );
   }
 
   const changes = suggestion.changes ?? [];
   const skipped = skippedChanges(review, suggestion._id);
   const previewing = isPreviewed(review, suggestion._id);
+  // Kept edits to a linked doc are made with its service: until it's connected, that's the button.
+  const needsEditing = changes.find(
+    (change) =>
+      change.kind === "edit" &&
+      change.service &&
+      !skipped.has(change.index) &&
+      !connections?.find((c) => c.service === change.service && !c.broken),
+  );
+  const editService = needsEditing?.kind === "edit" ? needsEditing.service : undefined;
 
   return (
     <section aria-label="Suggested changes" className={card}>
@@ -109,18 +137,33 @@ export function SuggestionCard({ suggestion }: { suggestion: Suggestion }) {
       </div>
 
       <div className="flex gap-1.5 px-0.5 pb-0.5">
-        <Button
-          size="xs"
-          isLoading={busy === "accept"}
-          disabled={!!busy || skipped.size >= changes.length}
-          onClick={answer(
-            "accept",
-            () => actions.acceptSuggestion(suggestion._id, [...skipped]),
-            "Couldn't apply the suggestion",
-          )}
-        >
-          {acceptLabel(skipped.size, changes.length)}
-        </Button>
+        {editService ? (
+          <Button
+            size="xs"
+            isLoading={busy === "allow"}
+            disabled={!!busy || connections === undefined}
+            onClick={answer(
+              "allow",
+              () => connectService(startConnecting, editService),
+              "Couldn't start connecting",
+            )}
+          >
+            Connect {SERVICES[editService].label}
+          </Button>
+        ) : (
+          <Button
+            size="xs"
+            isLoading={busy === "accept"}
+            disabled={!!busy || skipped.size >= changes.length || connections === undefined}
+            onClick={answer(
+              "accept",
+              () => actions.acceptSuggestion(suggestion._id, [...skipped]),
+              "Couldn't apply the suggestion",
+            )}
+          >
+            {acceptLabel(skipped.size, changes.length)}
+          </Button>
+        )}
         <Button size="xs" variant="ghost" disabled={!!busy} onClick={dismiss}>
           Reject
         </Button>

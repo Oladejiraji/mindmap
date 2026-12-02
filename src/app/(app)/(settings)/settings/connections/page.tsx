@@ -7,6 +7,6 @@ export default async function ConnectionsSettingsPage({
 }) {
   const { connected, error } = await searchParams;
   // Set by the sign-in callback when it sends you back here.
-  const outcome = error ? "failed" : connected ? "connected" : null;
+  const outcome = error === "access" ? "missingAccess" : error ? "failed" : connected ? "connected" : null;
   return <ConnectionsSettings outcome={outcome} />;
 }

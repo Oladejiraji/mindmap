@@ -8,6 +8,7 @@ import { z } from "zod";
  */
 
 export const PROPOSE_TOOL = "propose_changes";
+export const REQUEST_EDIT_ACCESS_TOOL = "request_edit_access";
 
 /** The most new nodes one suggestion can add. */
 export const MAX_NEW_NODES = 6;
@@ -39,12 +40,12 @@ export const chatTools = {
       edits: z
         .array(
           z.object({
-            document: z.string().describe("The id of a document in <upstream>, like n2."),
+            document: z.string().describe('The id of a document, or an editable="true" linked doc, in <upstream>, like n2.'),
             changes: z.array(editSchema).describe("Edits to its numbered blocks."),
           }),
         )
         .optional()
-        .describe("Edits to documents this chat reads. Leave out to change none."),
+        .describe("Edits to documents (and editable linked docs) this chat reads. Leave out to change none."),
       newNodes: z
         .array(
           z.object({
@@ -69,6 +70,13 @@ export const chatTools = {
         )
         .optional()
         .describe("New connections. `this` is the chat you're replying in."),
+    }),
+  }),
+  [REQUEST_EDIT_ACCESS_TOOL]: tool({
+    description:
+      'Shows the user a card to let Mindmap edit linked docs marked editable="false". Only when the user asks you to change one (edit, rewrite, add to or remove from it): never when they ask to read, summarise or ask about it. Use it instead of suggesting edits to it, after a short reply saying you can read it but not edit it yet.',
+    inputSchema: z.object({
+      documents: z.array(z.string()).min(1).describe('Ids of linked docs in <upstream> marked editable="false", like n2.'),
     }),
   }),
 };

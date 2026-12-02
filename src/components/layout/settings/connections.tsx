@@ -17,7 +17,7 @@ import { useAuthedConvexQuery } from "@/lib/use-authed-query";
  * The services you've signed in to from Mindmap, to read your private
  * pages there. One row each: connect, which account, disconnect.
  */
-export function ConnectionsSettings({ outcome }: { outcome: "connected" | "failed" | null }) {
+export function ConnectionsSettings({ outcome }: { outcome: "connected" | "failed" | "missingAccess" | null }) {
   const { data: connections } = useAuthedConvexQuery(api.connections.list, {});
   const start = useAction(api.connections.start);
   const disconnect = useAction(api.connections.disconnect);
@@ -36,9 +36,15 @@ export function ConnectionsSettings({ outcome }: { outcome: "connected" | "faile
       title="Connections"
       description="Sign in to other services so Mindmap can read your private pages there."
     >
-      <RenderIf condition={outcome !== null}>
-        <p className={outcome === "failed" ? "text-body-sm text-destructive" : "text-body-sm text-fg-secondary"}>
-          {outcome === "failed" ? "Couldn't connect. Try again." : "Connected."}
+      <RenderIf condition={outcome === "connected"}>
+        <p className="text-body-sm text-fg-secondary">Connected.</p>
+      </RenderIf>
+      <RenderIf condition={outcome === "failed"}>
+        <p className="text-body-sm text-destructive">Couldn&rsquo;t connect. Try again.</p>
+      </RenderIf>
+      <RenderIf condition={outcome === "missingAccess"}>
+        <p className="text-body-sm text-destructive">
+          Mindmap needs access to your Google Docs. Connect again, and tick the box for Google Docs.
         </p>
       </RenderIf>
       <Section title="Services">
@@ -47,21 +53,21 @@ export function ConnectionsSettings({ outcome }: { outcome: "connected" | "faile
           hint={
             google?.broken
               ? "Google stopped accepting this connection. Connect again to keep reading private docs."
-              : "Read private Google Docs you link on the canvas. Mindmap only asks to read them."
+              : "Read private Google Docs you link on the canvas, and make the edits you accept in them."
           }
         >
           {connections === undefined ? (
             <Skeleton className="h-7 w-24 rounded-lg bg-component-hover" />
           ) : google && !google.broken ? (
             <Tip label={`Disconnect ${google.account}`} side="top">
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={busy}
-                onClick={() => run(() => disconnect({ service: "google" }), "Couldn't disconnect Google")}
-              >
-                Disconnect
-              </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => run(() => disconnect({ service: "google" }), "Couldn't disconnect Google")}
+                >
+                  Disconnect
+                </Button>
             </Tip>
           ) : (
             <Button

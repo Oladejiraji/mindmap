@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { docToMarkdown, type GoogleDoc } from "./googleDocsApi";
+import { docToBlocks, docToMarkdown, editRequests, styledParagraphs, type GoogleDoc } from "./googleDocsApi";
 
 /*
  * A private Google Doc, read through the Docs API, as markdown: the same
@@ -106,5 +106,128 @@ describe("a Google Doc as markdown", () => {
 
   test("an empty doc is empty", () => {
     expect(docToMarkdown({ body: { content: [para([run("\n")])] } })).toBe("");
+  });
+});
+
+describe("editing a Google Doc", () => {
+  /** A paragraph at [start, end) (end past its newline). */
+  const at = (start: number, text: string, extra: object = {}) => ({
+    startIndex: start,
+    endIndex: start + text.length,
+    paragraph: { elements: [run(text)], paragraphStyle: { namedStyleType: "NORMAL_TEXT" } },
+    ...extra,
+  });
+
+  test("its paragraphs as numbered blocks with where they sit, a table's cells in reading order", () => {
+    const doc: GoogleDoc = {
+      revisionId: "r1",
+      body: {
+        content: [
+          { startIndex: 0, endIndex: 1 },
+          at(1, "Raji\n"),
+          {
+            startIndex: 6,
+            endIndex: 40,
+            table: { tableRows: [{ tableCells: [{ content: [at(8, "Left one\n"), at(17, "Left two\n")] }, { content: [at(27, "Right\n")] }] }] },
+          },
+          at(40, "\n"),
+        ],
+      },
+    };
+    expect(docToBlocks(doc)?.blocks).toEqual([
+      // Right before the table: Google keeps its newline.
+      { text: "Raji", start: 1, end: 6, last: true },
+      { text: "Left one", start: 8, end: 17, last: false },
+      { text: "Left two", start: 17, end: 26, last: true },
+      { text: "Right", start: 27, end: 33, last: true },
+    ]);
+    // Without positions it can't be edited.
+    expect(docToBlocks({ body: { content: [para([run("No positions\n")])] } })).toBeNull();
+  });
+
+  test("the AI's markdown as text and styles, its heading and list markers dropped", () => {
+    expect(styledParagraphs("- Led **design systems** at *Acme*, see [work](https://w.co)\n\\_x\\_")).toEqual({
+      text: "Led design systems at Acme, see work\n_x_",
+      spans: [
+        { start: 4, end: 18, style: { bold: true } },
+        { start: 22, end: 26, style: { italic: true } },
+        { start: 32, end: 36, style: { link: { url: "https://w.co" } } },
+      ],
+    });
+  });
+
+  const blocks = [
+    { text: "Raji", start: 1, end: 6, last: false },
+    { text: "Left one", start: 8, end: 17, last: false },
+    { text: "Left two", start: 17, end: 26, last: true },
+  ];
+
+  test("underscores inside a word, and escaped markers, aren't styles", () => {
+    expect(styledParagraphs("see file_name_here and 2\\*3\\*4")).toEqual({ text: "see file_name_here and 2*3*4", spans: [] });
+  });
+
+  test("a rewrite replaces the text, keeping the paragraph, with only its own styles", () => {
+    expect(editRequests(blocks, [{ type: "replace", block: 2, markdown: "**New** one" }])).toEqual([
+      { deleteContentRange: { range: { startIndex: 8, endIndex: 16 } } },
+      { insertText: { location: { index: 8 }, text: "New one" } },
+      { updateTextStyle: { range: { startIndex: 8, endIndex: 15 }, textStyle: {}, fields: "bold,italic,strikethrough,link" } },
+      { updateTextStyle: { range: { startIndex: 8, endIndex: 11 }, textStyle: { bold: true }, fields: "bold" } },
+    ]);
+  });
+
+  test("an insert after a block starts a new paragraph at its end; at the top, before the first", () => {
+    expect(editRequests(blocks, [{ type: "insert", after: 1, markdown: "Lagos" }])[0]).toEqual({
+      insertText: { location: { index: 5 }, text: "\nLagos" },
+    });
+    expect(editRequests(blocks, [{ type: "insert", after: 0, markdown: "Top" }])[0]).toEqual({
+      insertText: { location: { index: 1 }, text: "Top\n" },
+    });
+  });
+
+  test("a delete takes the paragraph; the last in its cell takes the newline before it instead", () => {
+    expect(editRequests(blocks, [{ type: "delete", block: 2 }])).toEqual([
+      { deleteContentRange: { range: { startIndex: 8, endIndex: 17 } } },
+    ]);
+    expect(editRequests(blocks, [{ type: "delete", block: 3 }])).toEqual([
+      { deleteContentRange: { range: { startIndex: 16, endIndex: 25 } } },
+    ]);
+  });
+
+  test("several inserts at the same spot land in the order written", () => {
+    const requests = editRequests(blocks, [
+      { type: "insert", after: 1, markdown: "A" },
+      { type: "insert", after: 1, markdown: "B" },
+    ]);
+    const inserts = requests.filter((r) => "insertText" in r) as { insertText: { text: string } }[];
+    // B goes in first, then A in front of it: the doc reads block 1, A, B.
+    expect(inserts.map((r) => r.insertText.text)).toEqual(["\nB", "\nA"]);
+  });
+
+  test("a blank doc takes an insert at its start", () => {
+    expect(editRequests([], [{ type: "insert", after: 0, markdown: "Hello" }])[0]).toEqual({
+      insertText: { location: { index: 1 }, text: "Hello\n" },
+    });
+  });
+
+  test("a paragraph right before a table keeps its newline: Google won't delete it", () => {
+    const doc: GoogleDoc = {
+      body: {
+        content: [
+          at(1, "Intro\n"),
+          at(7, "Before table\n"),
+          { startIndex: 20, endIndex: 30, table: { tableRows: [{ tableCells: [{ content: [at(22, "Cell\n")] }] }] } },
+        ],
+      },
+    };
+    expect(docToBlocks(doc)?.blocks.map((b) => b.last)).toEqual([false, true, true]);
+  });
+
+  test("edits run from the end of the doc back, so earlier positions hold", () => {
+    const requests = editRequests(blocks, [
+      { type: "replace", block: 1, markdown: "A" },
+      { type: "delete", block: 2 },
+    ]);
+    expect(requests[0]).toEqual({ deleteContentRange: { range: { startIndex: 8, endIndex: 17 } } });
+    expect(requests[1]).toEqual({ deleteContentRange: { range: { startIndex: 1, endIndex: 5 } } });
   });
 });

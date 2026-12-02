@@ -35,7 +35,7 @@ const fetchStub = vi.fn(async (input: string | URL | Request, init?: RequestInit
     return json({
       access_token: `access-${google.issued}`,
       expires_in: 3600,
-      scope: "openid email https://www.googleapis.com/auth/documents.readonly",
+      scope: "openid email https://www.googleapis.com/auth/documents",
       ...(form.get("grant_type") === "authorization_code" && {
         refresh_token: "refresh-1",
         id_token: idToken("raji@example.com"),
@@ -92,14 +92,14 @@ async function connected() {
 }
 
 describe("connecting Google", () => {
-  test("starts with Google's sign-in: read-only Docs, offline, PKCE, back to our callback", async () => {
+  test("starts with Google's sign-in: Docs, offline, PKCE, back to our callback", async () => {
     const { alice } = setup();
     const { url } = await started(alice);
     expect(url.origin + url.pathname).toBe("https://accounts.google.com/o/oauth2/v2/auth");
     expect(Object.fromEntries(url.searchParams)).toMatchObject({
       client_id: "client-id",
       redirect_uri: "https://mindmap.test/api/connect/google/callback",
-      scope: "openid email https://www.googleapis.com/auth/documents.readonly",
+      scope: "openid email https://www.googleapis.com/auth/documents",
       code_challenge_method: "S256",
       access_type: "offline",
     });

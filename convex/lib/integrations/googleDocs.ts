@@ -1,4 +1,4 @@
-import { docToMarkdown, restDocsClient } from "./googleDocsApi";
+import { docToBlocks, docToMarkdown, editRequests, restDocsClient } from "./googleDocsApi";
 import type { Fetched, Provider } from "./types";
 
 /*
@@ -6,7 +6,9 @@ import type { Fetched, Provider } from "./types";
  * export URL, as Google's markdown, with no sign-in: always tried first,
  * so a public doc never goes through anyone's account. A doc that isn't
  * public sends Google's sign-in page instead; then it's read through the
- * Docs API with the owner's Google connection, if they have one.
+ * Docs API with the owner's Google connection, if they have one. A doc
+ * its owner has asked to edit is read through the API even if it's public,
+ * since editing needs where each paragraph sits.
  */
 
 const LINK = /^https?:\/\/docs\.google\.com\/document\/(?:u\/\d+\/)?d\/([\w-]{20,})(?:[/?#]\S*)?$/;
@@ -14,6 +16,9 @@ const LINK = /^https?:\/\/docs\.google\.com\/document\/(?:u\/\d+\/)?d\/([\w-]{20
 export const NOT_PUBLIC =
   "This Google Doc is private. Connect Google to read it, or in Google Docs click Share and set General access to “Anyone with the link”.";
 export const NO_ACCESS = "Your Google account can't open this doc. Ask its owner to share it with you.";
+export const CHANGED = "The doc changed in Google Docs since this was suggested. Ask again for edits to the latest version.";
+const CANT_EDIT = "Your Google account can't edit this doc. Ask its owner for edit access.";
+const REFUSED = "Google Docs couldn't make these edits. Ask again for a different change.";
 const NOT_FOUND = "Couldn't find that Google Doc. Check the link.";
 const UNREACHABLE = "Couldn't reach Google Docs. Try again in a moment.";
 
@@ -30,12 +35,29 @@ export const googleDocs: Provider = {
   thumbnailUrl: (docId, version) =>
     `https://drive.google.com/thumbnail?id=${docId}&sz=w800${version ? `&v=${version}` : ""}`,
   connection: "google",
-  fetch: async (docId, { fetchFn = fetch, accessToken } = {}) => {
+  fetch: async (docId, { fetchFn = fetch, accessToken, editing = false } = {}) => {
+    const ownerToken = editing ? await accessToken?.() : null;
+    if (ownerToken) {
+      const read = await readPrivate(docId, ownerToken, fetchFn);
+      if (read.ok) return read;
+      // Couldn't read it as its owner: a public doc still reads, read-only, saying why it can't be edited.
+      const published = await readPublic(docId, fetchFn);
+      return published.ok ? { ...published, editProblem: read.problem } : read;
+    }
     const published = await readPublic(docId, fetchFn);
     if (published.ok || published.problem !== NOT_PUBLIC) return published;
     const token = await accessToken?.();
     if (!token) return { ok: false, problem: NOT_PUBLIC, needs: { service: "google", reason: "connect" } };
     return await readPrivate(docId, token, fetchFn);
+  },
+  edit: async (docId, editable, edits, token, fetchFn = fetch) => {
+    const result = await restDocsClient(token, fetchFn).batchUpdate(docId, editRequests(editable.blocks, edits), editable.revisionId);
+    if (result.ok) return { ok: true };
+    // A 400 is a write whose required revision isn't the latest, or a request Google won't apply.
+    if (result.status === 400) return { ok: false, problem: /revision/i.test(result.message) ? CHANGED : REFUSED };
+    if (result.status === 401 || result.status === 403) return { ok: false, problem: CANT_EDIT };
+    if (result.status === 404) return { ok: false, problem: NOT_FOUND };
+    return { ok: false, problem: UNREACHABLE };
   },
 };
 
@@ -65,7 +87,11 @@ async function readPublic(docId: string, fetchFn: typeof fetch): Promise<Fetched
 /** A private doc, through the Docs API as its owner, turned into markdown like the public export. */
 async function readPrivate(docId: string, token: string, fetchFn: typeof fetch): Promise<Fetched> {
   const result = await restDocsClient(token, fetchFn).getDocument(docId);
-  if (result.ok) return { ok: true, title: result.doc.title || "Google Doc", content: docToMarkdown(result.doc) };
+  if (result.ok) {
+    const blocks = docToBlocks(result.doc);
+    const editable = blocks && result.doc.revisionId ? { revisionId: result.doc.revisionId, ...blocks } : undefined;
+    return { ok: true, title: result.doc.title || "Google Doc", content: docToMarkdown(result.doc), ...(editable && { editable }) };
+  }
   // The token was refused: connect again.
   if (result.status === 401) return { ok: false, problem: NOT_PUBLIC, needs: { service: "google", reason: "connect" } };
   // Connected, but not as someone who can open it.

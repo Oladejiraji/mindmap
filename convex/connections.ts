@@ -3,7 +3,7 @@ import { internalMutation, internalQuery, type ActionCtx } from "./_generated/se
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { decrypt, encrypt, pkceChallenge, randomToken } from "./lib/connections/crypto";
-import { SERVICES, serviceValidator, type ServiceName, type TokenResponse } from "./lib/connections/services";
+import { grantsAccess, SERVICES, serviceValidator, type ServiceName, type TokenResponse } from "./lib/connections/services";
 import { userAction, userQuery } from "./lib/functions";
 
 /*
@@ -75,12 +75,14 @@ export const start = userAction({
 /**
  * Finishes connecting, from the callback: checks the state was started by
  * this user and is fresh, trades the code for tokens, and saves them.
- * Returns whether it connected, and the path to go back to (null if the
- * state wasn't theirs or had expired).
+ * Returns whether it connected, the path to go back to (null if the
+ * state wasn't theirs or had expired), and `missingAccess` if they signed
+ * in without granting what Mindmap needs (an unticked checkbox): then
+ * nothing is saved.
  */
 export const finish = userAction({
   args: { service: serviceValidator, state: v.string(), code: v.string() },
-  handler: async (ctx, args): Promise<{ connected: boolean; returnTo: string | null }> => {
+  handler: async (ctx, args): Promise<{ connected: boolean; returnTo: string | null; missingAccess?: boolean }> => {
     const started = await ctx.runMutation(internal.connections.takeStart, {
       state: args.state,
       userId: ctx.userId,
@@ -97,11 +99,13 @@ export const finish = userAction({
       client_secret: env(service.clientSecretEnv),
     });
     if (!tokens?.access_token) return { connected: false, returnTo: started.returnTo };
+    const scopes = tokens.scope?.split(" ") ?? [];
+    if (!grantsAccess(service, scopes)) return { connected: false, returnTo: started.returnTo, missingAccess: true };
     await ctx.runMutation(internal.connections.save, {
       userId: ctx.userId,
       service: args.service,
       account: service.accountOf(tokens),
-      scopes: tokens.scope?.split(" ") ?? service.scopes,
+      scopes,
       accessToken: await encrypt(tokens.access_token),
       refreshToken: tokens.refresh_token ? await encrypt(tokens.refresh_token) : undefined,
       expiresAt: Date.now() + (tokens.expires_in ?? 3600) * 1000,
