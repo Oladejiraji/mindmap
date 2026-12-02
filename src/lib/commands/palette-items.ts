@@ -7,11 +7,12 @@ import type { Command, CommandGroup } from "./types";
 /*
  * What the palette lists, in groups. With nothing typed: the commands for
  * where you are (actions, then navigation), then your recent projects;
- * the Chats and Documents filters show your recent ones instead. While
- * typing: the commands that match, then the chats, documents, groups and
- * projects the search found. When nothing matches at all, it offers to
- * start a project with what you typed. Each filter keeps one kind of
- * thing; groups (the canvas kind) and files (images, PDFs) show under All only.
+ * the Chats, Documents and Files filters show your recent ones instead.
+ * While typing: the commands that match, then the chats, documents (with
+ * linked docs), groups, files (images, PDFs) and projects the search
+ * found. When nothing matches at all, it offers to start a project with
+ * what you typed. Each filter keeps one kind of thing; groups (the canvas
+ * kind) show under All only.
  */
 
 export type SearchResults = FunctionReturnType<typeof api.search.search>;
@@ -31,6 +32,7 @@ export const PALETTE_FILTERS = [
   { id: "all", label: "All" },
   { id: "chat", label: "Chats" },
   { id: "document", label: "Documents" },
+  { id: "file", label: "Files" },
   { id: "project", label: "Projects" },
   { id: "command", label: "Commands" },
 ] as const;
@@ -58,7 +60,7 @@ export function paletteGroups({
   search: SearchResults | undefined;
   /** Newest first. */
   recentProjects: readonly Project[];
-  /** Recent chats or documents, for those filters with nothing typed. */
+  /** Recent chats, documents or files, for those filters with nothing typed. */
   recentNodes?: readonly SearchNode[];
   filter?: PaletteFilter;
 }): PaletteGroup[] {
@@ -66,8 +68,8 @@ export function paletteGroups({
   const command = (c: Command): PaletteItem => ({ kind: "command", key: `command:${c.id}`, command: c });
   const project = (p: Project): PaletteItem => ({ kind: "project", key: `project:${p._id}`, project: p });
   const node = (n: SearchNode): PaletteItem => ({ kind: "node", key: `node:${n._id}`, node: n });
-  const ofType = (nodes: readonly SearchNode[], type: SearchNode["type"]) =>
-    nodes.filter((n) => n.type === type).map(node);
+  const ofType = (nodes: readonly SearchNode[], ...types: SearchNode["type"][]) =>
+    nodes.filter((n) => types.includes(n.type)).map(node);
 
   const listed = text ? matchCommands(commands, text) : commands;
   const byGroup = (group: CommandGroup) => listed.filter((c) => (c.group ?? "action") === group).map(command);
@@ -84,7 +86,8 @@ export function paletteGroups({
       { label: "Actions", filter: "command", items: byGroup("action") },
       { label: "Navigation", filter: "command", items: byGroup("navigation") },
       { label: "Recent chats", filter: "chat", inAll: false, items: ofType(recentNodes, "chat") },
-      { label: "Recent documents", filter: "document", inAll: false, items: ofType(recentNodes, "document") },
+      { label: "Recent documents", filter: "document", inAll: false, items: ofType(recentNodes, "document", "linkedDoc") },
+      { label: "Recent files", filter: "file", inAll: false, items: ofType(recentNodes, "image", "pdf") },
       { label: "Recent projects", filter: "project", items: recentProjects.slice(0, RECENT_PROJECTS).map(project) },
     ]);
   }
@@ -94,9 +97,9 @@ export function paletteGroups({
     { label: "Actions", filter: "command", items: byGroup("action") },
     { label: "Navigation", filter: "command", items: byGroup("navigation") },
     { label: "Chats", filter: "chat", items: ofType(found, "chat") },
-    { label: "Documents", filter: "document", items: ofType(found, "document") },
+    { label: "Documents", filter: "document", items: ofType(found, "document", "linkedDoc") },
     { label: "Groups", filter: null, items: ofType(found, "group") },
-    { label: "Files", filter: null, items: [...ofType(found, "image"), ...ofType(found, "pdf")] },
+    { label: "Files", filter: "file", items: ofType(found, "image", "pdf") },
     { label: "Projects", filter: "project", items: (search?.projects ?? []).map(project) },
   ];
   // Only once the search has answered: otherwise it would flash up while

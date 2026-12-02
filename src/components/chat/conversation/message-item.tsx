@@ -6,10 +6,11 @@ import { MessageBubble } from "../message-bubble";
 import { SuggestionCard, SuggestionPlaceholder, type Suggestion } from "../suggestion-card";
 import { MessageActions } from "./message-actions";
 import { MessageAttachments } from "./message-attachments";
+import { MessagePages } from "./message-pages";
 import { ReplyInterrupted } from "./reply-interrupted";
 import { ReplySteps } from "./reply-steps";
 
-/** One message, with what came with it: attached files, context steps, a suggestion, Try again, actions. */
+/** One message, with what came with it: attached files, context steps, pages read, a suggestion, Try again, actions. */
 export function MessageItem({
   message,
   suggestion,
@@ -47,6 +48,9 @@ export function MessageItem({
       <MessageBubble message={message} thinking={!(isReply && reads)} />
       <RenderIf condition={!isReply && !!message.attachments?.length}>
         <MessageAttachments message={message} />
+      </RenderIf>
+      <RenderIf condition={isReply && !message.isStreaming}>
+        <MessagePages message={message} />
       </RenderIf>
       {suggestion && <SuggestionCard suggestion={suggestion} />}
       <RenderIf condition={!suggestion && !!message.isStreaming && !!message.draftingSuggestion}>

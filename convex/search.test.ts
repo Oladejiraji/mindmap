@@ -97,10 +97,10 @@ describe("snippet", () => {
 describe("recent", () => {
   test("lists your newest nodes of one type, the project you're in first", async () => {
     const { alice, trip } = await seeded();
-    const docs = await alice.query(api.search.recent, { type: "document", projectId: trip });
+    const docs = await alice.query(api.search.recent, { kind: "document", projectId: trip });
     expect(docs.map((n) => n.title)).toEqual(["Kyoto", "Plans"]);
     expect(docs[1]).toMatchObject({ type: "document", project: "Self-serve pricing", snippet: null });
-    const chats = await alice.query(api.search.recent, { type: "chat" });
+    const chats = await alice.query(api.search.recent, { kind: "chat" });
     expect(chats.map((n) => n.title)).toContain("Team seats");
     expect(chats.every((n) => n.type === "chat")).toBe(true);
   });
@@ -108,13 +108,13 @@ describe("recent", () => {
   test("leaves out deleted nodes and other people's", async () => {
     const { alice, bob, plans } = await seeded();
     await alice.mutation(api.nodes.remove, { nodeIds: [plans] });
-    const docs = await alice.query(api.search.recent, { type: "document" });
+    const docs = await alice.query(api.search.recent, { kind: "document" });
     expect(docs.map((n) => n.title)).toEqual(["Kyoto"]);
-    expect(await bob.query(api.search.recent, { type: "document" })).toEqual([]);
+    expect(await bob.query(api.search.recent, { kind: "document" })).toEqual([]);
   });
 
   test("refuses a project you can't open", async () => {
     const { bob, trip } = await seeded();
-    await expect(bob.query(api.search.recent, { type: "chat", projectId: trip })).rejects.toMatchObject(NOT_FOUND);
+    await expect(bob.query(api.search.recent, { kind: "chat", projectId: trip })).rejects.toMatchObject(NOT_FOUND);
   });
 });

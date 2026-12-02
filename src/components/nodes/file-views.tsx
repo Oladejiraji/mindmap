@@ -1,7 +1,7 @@
 "use client";
 
+import { PdfIcon } from "@/components/icons/pdf-icon";
 import { api } from "@convex/api";
-import { FileText } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAuthedConvexQuery } from "@/lib/use-authed-query";
 import type { NodeViewProps } from "./views";
@@ -64,7 +64,7 @@ function PdfCard({ node }: Pick<NodeViewProps, "node">) {
   if (!hasPreview) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 rounded-lg bg-background-2 text-fg-secondary">
-        <FileText className="size-8 text-fg-tertiary" strokeWidth={1.5} />
+        <PdfIcon className="size-8" />
         <span className="text-caption-lg text-fg-tertiary">{facts}</span>
       </div>
     );

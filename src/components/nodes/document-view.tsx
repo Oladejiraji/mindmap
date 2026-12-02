@@ -5,8 +5,10 @@ import { api } from "@convex/api";
 import { NodeContent } from "@/components/canvas/nodes/node-content";
 import { useDocumentPreview } from "@/components/canvas/suggestion-previews";
 import { NodeDocumentEditor } from "@/components/editor/node-document-editor";
+import { RenderIf } from "@/components/shared/render-if";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAuthedConvexQuery } from "@/lib/use-authed-query";
+import { DocumentImport } from "./document-import";
 import { DocumentPreview } from "./document-preview";
 import type { NodeViewProps } from "./views";
 
@@ -36,6 +38,9 @@ export function DocumentView({ node, mode }: NodeViewProps) {
       <div className="h-full overflow-y-auto">
         <div className="mx-auto w-full max-w-175 px-6 py-10">
           <NodeDocumentEditor markdown={document.content} onSave={(content) => save({ nodeId: node._id, content })} />
+          <RenderIf condition={!document.content.trim()}>
+            <DocumentImport nodeId={node._id} />
+          </RenderIf>
         </div>
       </div>
     );
@@ -49,6 +54,9 @@ export function DocumentView({ node, mode }: NodeViewProps) {
       ) : (
         <div className="h-full overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           <NodeContent nodeId={node._id} content={document.content} editorTheme="dark" />
+          <RenderIf condition={!document.content.trim()}>
+            <DocumentImport nodeId={node._id} onBrand />
+          </RenderIf>
         </div>
       )}
     </div>

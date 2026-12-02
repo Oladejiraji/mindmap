@@ -46,11 +46,23 @@ describe("paletteGroups", () => {
     ]);
   });
 
-  test("found images and PDFs show as Files, under All only", () => {
+  test("found images and PDFs show as Files, under All and the Files filter", () => {
     const search = { nodes: [node("i1", "image", "Team photo"), node("p1", "pdf", "Team brief")], projects: [] };
     const args = { query: "team", commands: [], search, recentProjects: [] };
     expect(shape(paletteGroups(args))).toEqual([["Files", ["node:i1", "node:p1"]]]);
+    expect(shape(paletteGroups({ ...args, filter: "file" }))).toEqual([["Files", ["node:i1", "node:p1"]]]);
     expect(paletteGroups({ ...args, filter: "document" })).toEqual([]);
+  });
+
+  test("linked docs show with documents, in search and in recent", () => {
+    const search = { nodes: [node("d1", "document", "Team plan"), node("l1", "linkedDoc", "Team resume")], projects: [] };
+    expect(shape(paletteGroups({ query: "team", commands: [], search, recentProjects: [], filter: "document" }))).toEqual([
+      ["Documents", ["node:d1", "node:l1"]],
+    ]);
+    const recent = [node("l2", "linkedDoc", "Resume"), node("i2", "image", "Logo")];
+    const args = { query: "", commands: [], search: undefined, recentProjects: [], recentNodes: recent };
+    expect(shape(paletteGroups({ ...args, filter: "document" }))).toEqual([["Recent documents", ["node:l2"]]]);
+    expect(shape(paletteGroups({ ...args, filter: "file" }))).toEqual([["Recent files", ["node:i2"]]]);
   });
 
   test("leaves out groups with nothing in them", () => {
@@ -60,10 +72,11 @@ describe("paletteGroups", () => {
 
   test("each filter keeps one kind of thing; groups only show under All", () => {
     const args = { query: "p", commands: [home, ...COMMANDS], search: FOUND, recentProjects: [] };
-    const labels = (filter: "chat" | "document" | "project" | "command") =>
+    const labels = (filter: "chat" | "document" | "file" | "project" | "command") =>
       paletteGroups({ ...args, filter }).map((g) => g.label);
     expect(labels("chat")).toEqual(["Chats"]);
     expect(labels("document")).toEqual(["Documents"]);
+    expect(labels("file")).toEqual([]);
     expect(labels("project")).toEqual(["Projects"]);
     expect(labels("command")).toEqual(["Actions"]);
   });

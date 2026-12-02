@@ -76,18 +76,23 @@ describe("a suggestion", () => {
     ]);
   });
 
-  test("describes its changes for the chat", async () => {
+  test("describes its changes for the chat, a new node's connection to it as part of the node", async () => {
     const { alice, chatId, docId, suggest } = await project();
     await suggest([
       { op: "create", ref: "d", type: "document", title: "Decision", content: "" },
       { op: "connect", from: { ref: "d" }, to: { node: chatId } },
+      { op: "create", ref: "c", type: "chat", title: "Annual billing", content: "" },
+      { op: "connect", from: { node: chatId }, to: { ref: "c" } },
+      { op: "connect", from: { node: docId }, to: { ref: "c" } },
       priceEdit(docId),
     ]);
     const [view] = await alice.query(api.suggestions.listByNode, { nodeId: chatId });
     expect(view.changes).toEqual([
-      { index: 0, kind: "create", type: "document", title: "Decision" },
-      { index: 1, kind: "connect", from: "Decision", to: "Untitled" },
-      { index: 2, kind: "edit", title: "Plans", changes: [{ type: "replace", before: "Team $24", after: "Team $18" }] },
+      { index: 0, kind: "create", type: "document", title: "Decision", linked: "readsIt" },
+      { index: 2, kind: "create", type: "chat", title: "Annual billing", linked: "readsChat" },
+      // Not to this chat: a change of its own.
+      { index: 4, kind: "connect", from: "Plans", to: "Annual billing" },
+      { index: 5, kind: "edit", title: "Plans", changes: [{ type: "replace", before: "Team $24", after: "Team $18" }] },
     ]);
   });
 });
@@ -111,7 +116,7 @@ describe("accept", () => {
     expect((await alice.query(api.suggestions.listByNode, { nodeId: chatId }))[0].state).toBe("accepted");
   });
 
-  test("skipping a new node skips its connections too", async () => {
+  test("skipping a new node skips its connections too, counted as the user saw them", async () => {
     const { alice, projectId, chatId, suggest, nodesNamed } = await project();
     const suggestionId = await suggest([
       { op: "create", ref: "d", type: "document", title: "Decision", content: "" },
@@ -122,7 +127,7 @@ describe("accept", () => {
     expect(await nodesNamed("Decision")).toEqual([]);
     expect(await nodesNamed("Annual")).toHaveLength(1);
     expect(await alice.query(api.edges.list, { projectId })).toHaveLength(1);
-    expect((await alice.query(api.suggestions.listByNode, { nodeId: chatId }))[0].kept).toEqual({ count: 1, of: 3 });
+    expect((await alice.query(api.suggestions.listByNode, { nodeId: chatId }))[0].kept).toEqual({ count: 1, of: 2 });
   });
 
   test("an edit to a document that changed since is out of date, and can't be accepted", async () => {

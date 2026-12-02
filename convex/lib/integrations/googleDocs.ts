@@ -23,6 +23,9 @@ export const googleDocs: Provider = {
   parseLink: (text) => LINK.exec(text.trim())?.[1] ?? null,
   openUrl: (docId) => `https://docs.google.com/document/d/${docId}/edit`,
   previewUrl: (docId) => `https://docs.google.com/document/d/${docId}/preview`,
+  // Drive's thumbnail: the first page as a PNG, 800px wide, for any public file.
+  thumbnailUrl: (docId, version) =>
+    `https://drive.google.com/thumbnail?id=${docId}&sz=w800${version ? `&v=${version}` : ""}`,
   fetch: async (docId, fetchFn = fetch) => {
     let response: Response;
     try {

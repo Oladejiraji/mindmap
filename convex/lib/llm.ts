@@ -5,13 +5,14 @@ import {
   streamText,
   type LanguageModelUsage,
   type ModelMessage,
+  type TypedToolCall,
   type UserContent,
 } from "ai";
 import type { ActionCtx } from "../_generated/server";
 import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { toModelInput, type ModelInput, type PromptContext } from "./context";
-import { CHAT_MODEL, TITLE_MODEL } from "./models";
+import { CHAT_MODEL, MAX_PAGE_READS, MAX_PAGE_TOKENS, TITLE_MODEL } from "./models";
 import { readSuggestion, type ReadSuggestion } from "./suggestions";
 import { chatTools, PROPOSE_TOOL } from "./tools";
 
@@ -20,7 +21,8 @@ const PATCH_INTERVAL_MS = 100;
 /**
  * Writes the reply `messageId` in the given node's thread:
  *   1. Reads the prompt context (everything upstream) via an internal query.
- *   2. Streams the model's reply, saving the text every 100ms.
+ *   2. Streams the model's reply, saving the text every 100ms, and each
+ *      web page it reads (Anthropic reads it, mid-reply) as it starts and ends.
  *   3. Closes the reply with its final text and its suggestion, if any.
  *
  * Every save also says whether the reply was closed meanwhile (the user
@@ -43,12 +45,16 @@ export async function streamAssistantResponse(
   try {
     const context: PromptContext | null = await ctx.runQuery(internal.chat.getContext, { nodeId });
     if (!context) throw new Error("Node not found");
-    // The tool has no execute function, so a tool call ends the reply
-    // (one step) and comes back in `toolCalls` for the user to answer.
+    // The suggestion tool has no execute function, so calling it ends the
+    // reply (one step) and comes back in `toolCalls` for the user to answer.
+    // Web pages are read by Anthropic within the step.
     const result = streamText({
       model: anthropic(CHAT_MODEL),
       messages: cachedMessages(toModelInput(context)),
-      tools: chatTools,
+      tools: {
+        ...chatTools,
+        web_fetch: anthropic.tools.webFetch_20260209({ maxUses: MAX_PAGE_READS, maxContentTokens: MAX_PAGE_TOKENS }),
+      },
       abortSignal: abort.signal,
     });
 
@@ -59,13 +65,35 @@ export async function streamAssistantResponse(
     // The suggestion's JSON so far, read as it streams for the card.
     let toolJson = "";
     let lastDraft = "";
+    // The suggestion's call, so other tools' input isn't read as its JSON.
+    let proposeId: string | undefined;
+    // The pages being read, by call, to say which one ended.
+    const readingUrls = new Map<string, string>();
+    // A page was read since the last text: the text after it starts a new paragraph.
+    let readSinceText = false;
     for await (const part of result.fullStream) {
       if (part.type === "error") throw part.error;
       if (part.type === "tool-input-start" && part.toolName === PROPOSE_TOOL && !drafting) {
         drafting = true;
+        proposeId = part.id;
         ({ closed } = await ctx.runMutation(internal.messages.startDraftingSuggestion, { messageId, content: buffer }));
         lastPatch = Date.now();
-      } else if (part.type === "tool-input-delta") {
+      } else if (part.type === "tool-call" && part.toolName === "web_fetch") {
+        const url = (part.input as { url?: unknown } | undefined)?.url;
+        if (typeof url !== "string") continue;
+        readingUrls.set(part.toolCallId, url);
+        readSinceText = true;
+        ({ closed } = await ctx.runMutation(internal.messages.startReading, { messageId, content: buffer, url }));
+        lastPatch = Date.now();
+      } else if ((part.type === "tool-result" || part.type === "tool-error") && part.toolName === "web_fetch") {
+        const url = readingUrls.get(part.toolCallId);
+        if (url) {
+          const page = part.type === "tool-result" ? readPage(url, part.output) : { url, failed: true };
+          if (page.failed) console.warn(`[web_fetch] couldn't read ${url}:`, JSON.stringify(part.type === "tool-result" ? part.output : part.error));
+          ({ closed } = await ctx.runMutation(internal.messages.finishReading, { messageId, page }));
+          lastPatch = Date.now();
+        }
+      } else if (part.type === "tool-input-delta" && part.id === proposeId) {
         toolJson += part.delta;
         if (Date.now() - lastPatch >= PATCH_INTERVAL_MS) {
           const draft = await readDraft(toolJson);
@@ -78,6 +106,8 @@ export async function streamAssistantResponse(
           }
         }
       } else if (part.type === "text-delta") {
+        if (readSinceText && buffer.trim()) buffer = `${buffer.trimEnd()}\n\n`;
+        readSinceText = false;
         buffer += part.text;
         if (Date.now() - lastPatch < PATCH_INTERVAL_MS) continue;
         ({ closed } = await ctx.runMutation(internal.messages.patchStreamingContent, { messageId, content: buffer }));
@@ -89,7 +119,10 @@ export async function streamAssistantResponse(
       abort.abort();
       return;
     }
-    suggestion = readSuggestion(await result.toolCalls, context);
+    const proposed = (await result.toolCalls).filter(
+      (call): call is TypedToolCall<typeof chatTools> => call.toolName === PROPOSE_TOOL,
+    );
+    suggestion = readSuggestion(proposed, context);
     logUsage(nodeId, context, await result.usage);
   } catch (err) {
     console.error("Reply failed:", err);
@@ -97,6 +130,14 @@ export async function streamAssistantResponse(
   }
 
   await ctx.runMutation(internal.messages.finishStreamingMessage, { messageId, content: buffer, failed, suggestion });
+}
+
+/** A page read's result as the reply's page: its title, or that it failed (Anthropic reports some failures as results). */
+function readPage(url: string, output: unknown): { url: string; title?: string; failed?: boolean } {
+  const result = output as { type?: string; content?: { title?: string | null } } | undefined;
+  if (result?.type !== "web_fetch_result") return { url, failed: true };
+  const title = result.content?.title?.trim();
+  return { url, ...(title && { title }) };
 }
 
 const CACHE = { anthropic: { cacheControl: { type: "ephemeral" as const } } };

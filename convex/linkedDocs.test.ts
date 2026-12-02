@@ -154,3 +154,44 @@ describe("keeping it current", () => {
     }
   });
 });
+
+describe("finding linked docs", () => {
+  test("search finds one by its text, with a snippet; recent lists it with documents", async () => {
+    const { alice, bob } = setup();
+    const { projectId, chatId } = await newProject(alice);
+    const { nodeId } = await alice.action(api.linkedDocs.add, { projectId, url: LINK, connectTo: chatId });
+    const { nodes } = await alice.query(api.search.search, { query: "frontend" });
+    expect(nodes).toEqual([
+      expect.objectContaining({
+        _id: nodeId,
+        type: "linkedDoc",
+        data: { type: "linkedDoc", provider: "googleDocs", externalId: DOC_ID },
+        snippet: expect.stringContaining("Frontend engineer"),
+      }),
+    ]);
+    expect((await alice.query(api.search.recent, { kind: "document" })).map((n) => n._id)).toEqual([nodeId]);
+    expect(await alice.query(api.search.recent, { kind: "file" })).toEqual([]);
+    expect((await bob.query(api.search.search, { query: "frontend" })).nodes).toEqual([]);
+  });
+
+  test("a fetch that brings the same text only moves when it was synced", async () => {
+    vi.useFakeTimers();
+    try {
+      const { t, alice, nodeId } = await (async () => {
+        const users = setup();
+        const { projectId } = await newProject(users.alice);
+        const added = await users.alice.action(api.linkedDocs.add, { projectId, url: LINK, position: { x: 0, y: 0 } });
+        return { ...users, nodeId: added.nodeId };
+      })();
+      const row = () => t.run((ctx) => ctx.db.query("linkedDocs").first());
+      const before = (await row())!;
+      vi.advanceTimersByTime(5_000);
+      await alice.action(api.linkedDocs.refresh, { nodeId });
+      const after = (await row())!;
+      expect(after.content).toBe(before.content);
+      expect(after.fetchedAt).toBeGreaterThan(before.fetchedAt);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

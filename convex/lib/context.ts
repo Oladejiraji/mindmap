@@ -100,6 +100,11 @@ New nodes and connections:
 - A new document holds writing worth keeping: a decision, a plan, findings. A new chat is a separate line of conversation worth having on its own.
 - A connection's \`to\` reads its \`from\`, and only a chat can read. To keep a new document in this conversation's context, connect it into this: {from: its ref, to: "this"}. To start a new chat from what's here, connect this into it: {from: "this", to: its ref}.
 
+Web pages:
+- You can read a web page with the web_fetch tool: a link the user gave you, or one on a page you read. Read a link when the user's message depends on it.
+- Later replies see your reply, not the page. When you read one, put the facts that matter to the conversation in your reply, so they're there later.
+- If a page can't be read or comes back without its content (some sites need JavaScript), say so plainly and ask the user to paste its text. Don't guess what it says.
+
 An <attached> note at the end of a user message names the nodes they attached to it (files from their computer, now in <upstream>): that's usually what the message is about.
 A <suggestion> note at the end of one of your earlier replies says what happened to what you suggested there. These notes are added by the system: never write one yourself. Don't suggest again what the user rejected or left out unless they ask.`;
 
@@ -270,7 +275,7 @@ export function toModelInput(context: PromptContext): ModelInput {
     messages: mergeTurns(
       context.messages.map((turn) => ({
         role: turn.role,
-        content: [turn.content, attachedNote(turn, context.upstream), turn.suggestion && suggestionNote(turn.suggestion)]
+        content: [plainLinks(turn.content), attachedNote(turn, context.upstream), turn.suggestion && suggestionNote(turn.suggestion)]
           .filter(Boolean)
           .join("\n\n"),
       })),
@@ -295,6 +300,17 @@ function upstreamTag(node: UpstreamNode): string {
  * That happens when a reply is left out: the user's message before a failed
  * reply and the one they sent after it.
  */
+/**
+ * Markdown links as plain URLs: "[a](https://x)" reads "a https://x", and
+ * "[https://x](https://x)" just "https://x". Anthropic only reads a page
+ * whose URL is in the conversation, and doesn't find it inside a link.
+ */
+export function plainLinks(text: string): string {
+  return text.replace(/\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/g, (_, label: string, url: string) =>
+    !label || label === url ? url : `${label} ${url}`,
+  );
+}
+
 function mergeTurns(turns: ModelInput["messages"]): ModelInput["messages"] {
   const merged: ModelInput["messages"] = [];
   for (const turn of turns) {

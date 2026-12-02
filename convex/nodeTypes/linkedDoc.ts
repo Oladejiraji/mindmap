@@ -18,7 +18,13 @@ export const linkedDocType: NodeTypeDef = {
   receives: false,
   create: async (ctx, node) => {
     if (node.data.type !== "linkedDoc") return;
-    await ctx.db.insert("linkedDocs", { projectId: node.projectId, nodeId: node._id, content: "", fetchedAt: 0 });
+    await ctx.db.insert("linkedDocs", {
+      projectId: node.projectId,
+      userId: node.userId,
+      nodeId: node._id,
+      content: "",
+      fetchedAt: 0,
+    });
   },
   toContext: async (ctx, node) => {
     const copy = await ctx.db

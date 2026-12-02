@@ -109,11 +109,11 @@ export function CommandPalette() {
     api.projects.list,
     open ? {} : "skip",
   );
-  // Chats or Documents with nothing typed: your recent ones of that type.
-  const recentType = filter === "chat" || filter === "document" ? filter : null;
+  // Chats, Documents or Files with nothing typed: your recent ones of that kind.
+  const recentKind = filter === "chat" || filter === "document" || filter === "file" ? filter : null;
   const { data: recentNodes } = useAuthedConvexQuery(
     api.search.recent,
-    open && !text && recentType ? { type: recentType, ...(projectId && { projectId }) } : "skip",
+    open && !text && recentKind ? { kind: recentKind, ...(projectId && { projectId }) } : "skip",
   );
 
   // Read now, not kept: each source returns what applies to its latest state.
@@ -134,7 +134,7 @@ export function CommandPalette() {
   const current = Math.min(highlight, Math.max(items.length - 1, 0));
   // The first search, or recent chats or documents: nothing to show yet,
   // so rows hold the space.
-  const loading = items.length === 0 && (text ? !shown : !!recentType && !recentNodes);
+  const loading = items.length === 0 && (text ? !shown : !!recentKind && !recentNodes);
   // A filter that leaves nothing says so, rather than showing an empty box.
   const filteredOut =
     filter !== "all" && !loading && items.length === 0 && (!text || !!shown);

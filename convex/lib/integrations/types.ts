@@ -14,8 +14,14 @@ export type Provider = {
   parseLink: (text: string) => string | null;
   /** Where the page opens in the provider's own app. */
   openUrl: (externalId: string) => string;
-  /** The provider's own read-only view of the page, embeddable in an iframe: what its card shows. */
+  /** The provider's own read-only view of the page, embeddable in an iframe: what full screen shows. */
   previewUrl: (externalId: string) => string;
+  /**
+   * A picture of the page's first page, for its card and the palette. An
+   * image, so the browser caches it. `version` (when the copy was fetched)
+   * asks for a new one after a refresh.
+   */
+  thumbnailUrl: (externalId: string, version?: number) => string;
   /** Reads the page. Runs in an action. `fetchFn` is for tests. */
   fetch: (externalId: string, fetchFn?: typeof fetch) => Promise<Fetched>;
 };
