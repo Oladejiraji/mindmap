@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Building2, SquareUser } from "lucide-react";
+import { Building2, Plug, SquareUser } from "lucide-react";
 import { HotkeysIcon } from "@/components/icons/hotkeys-icon";
 import { PreferencesIcon } from "@/components/icons/preferences-icon";
 import { UserAvatar } from "@/components/shared/user-avatar";
@@ -15,6 +15,7 @@ export const SETTINGS_PAGES: readonly { href: string; title: string; icon: React
   { href: routes.settingsAccount, title: "Account", icon: <UserAvatar size={16} />, shortcut: "go-account" },
   { href: routes.settingsPreferences, title: "Preferences", icon: <PreferencesIcon className="size-4" />, shortcut: "go-preferences" },
   { href: routes.settingsHotkeys, title: "Hotkeys", icon: <HotkeysIcon className="size-4" />, shortcut: "go-hotkeys" },
+  { href: routes.settingsConnections, title: "Connections", icon: <Plug className="size-4" />, shortcut: "go-connections" },
   { href: routes.settingsWorkspace, title: "Workspace", icon: <Building2 className="size-4" />, shortcut: "go-workspace" },
   { href: routes.settingsTeams, title: "Teams", icon: <SquareUser className="size-4" />, shortcut: "go-teams" },
 ];

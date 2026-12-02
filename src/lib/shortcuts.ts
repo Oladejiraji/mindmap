@@ -88,6 +88,13 @@ export const SHORTCUTS = [
         hint: "Go to this list.",
       },
       {
+        id: "go-connections",
+        combo: ["G", "C"],
+        sequence: true,
+        label: "Connections",
+        hint: "Go to Connections settings.",
+      },
+      {
         id: "go-workspace",
         combo: ["G", "W"],
         sequence: true,

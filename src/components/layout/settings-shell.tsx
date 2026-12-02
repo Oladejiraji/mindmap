@@ -9,6 +9,7 @@ import {
   Building2,
   ChartColumn,
   Palette,
+  Plug,
   SquareUser,
 } from "lucide-react";
 import { ImportIcon } from "@/components/icons/import-icon";
@@ -130,6 +131,10 @@ export function SettingsShell({ children }: { children: ReactNode }) {
             <NavLink href={routes.settingsHotkeys}>
               <HotkeysIcon />
               Hotkeys
+            </NavLink>
+            <NavLink href={routes.settingsConnections}>
+              <Plug />
+              Connections
             </NavLink>
             <Soon icon={<Palette />}>Appearance</Soon>
           </NavGroup>

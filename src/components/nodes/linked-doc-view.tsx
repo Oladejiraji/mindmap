@@ -4,12 +4,15 @@ import { useState, type ComponentType, type SVGProps } from "react";
 import { useAction } from "convex/react";
 import { RefreshCw } from "lucide-react";
 import { api } from "@convex/api";
+import { SERVICES } from "@convex-lib/connections/services";
 import { PROVIDERS } from "@convex-lib/integrations";
 import { PROVIDER_ICONS } from "@/components/integrations/provider-icons";
 import { RenderIf } from "@/components/shared/render-if";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tip } from "@/components/ui/tooltip";
+import { connectService } from "@/lib/connect";
 import { formatRelativeTime } from "@/lib/format-time";
+import { handleError } from "@/lib/handle-error";
 import { showError } from "@/lib/toast";
 import { useAuthedConvexQuery } from "@/lib/use-authed-query";
 import { cn } from "@/lib/utils";
@@ -20,13 +23,16 @@ import type { NodeViewProps } from "./views";
  * picture of its first page (the provider's thumbnail). Opening it goes
  * to the provider (meta's `opensAt`), not full screen; a link to it in
  * focus shows the provider's live preview. Under it, when the chat's copy (what the AI reads, as markdown)
- * was last fetched, and a refresh button. If the last fetch failed, why.
+ * was last fetched, and a refresh button. If the last fetch failed, why;
+ * for a private doc, to its owner, a button to connect the service that
+ * reads it.
  */
 export function LinkedDocView({ node, mode }: NodeViewProps) {
   const { data: copy } = useAuthedConvexQuery(api.linkedDocs.get, {
     nodeId: node._id,
   });
   const refresh = useAction(api.linkedDocs.refresh);
+  const startConnecting = useAction(api.connections.start);
   const [refreshing, setRefreshing] = useState(false);
   // Bumped by refresh, to load the preview again too.
   const [loads, setLoads] = useState(0);
@@ -76,12 +82,31 @@ export function LinkedDocView({ node, mode }: NodeViewProps) {
     </div>
   );
 
+  const needsConnection = copy?.needsConnection ?? null;
   const problem = (
-    <RenderIf condition={!!copy?.problem}>
-      <p className="shrink-0 px-3 pb-1.5 text-caption-lg text-destructive">
-        {copy?.problem}
-      </p>
-    </RenderIf>
+    <>
+      <RenderIf condition={!!copy?.problem && !needsConnection}>
+        <p className="shrink-0 px-3 pb-1.5 text-caption-lg text-destructive">{copy?.problem}</p>
+      </RenderIf>
+      <RenderIf condition={!!needsConnection}>
+        <p className="flex shrink-0 items-center gap-1 px-3 pb-1.5 text-caption-lg text-fg-tertiary">
+          Private doc.
+          <button
+            type="button"
+            onClick={() =>
+              needsConnection &&
+              connectService(startConnecting, needsConnection).catch((err) =>
+                handleError(err, "Couldn't start connecting"),
+              )
+            }
+            className="nodrag cursor-pointer text-fg-secondary underline-offset-2 outline-none hover:underline focus-visible:underline"
+          >
+            Connect {needsConnection ? SERVICES[needsConnection].label : ""}
+          </button>
+          to read it.
+        </p>
+      </RenderIf>
+    </>
   );
 
   if (mode === "focus") {

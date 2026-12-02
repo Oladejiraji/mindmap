@@ -13,6 +13,7 @@ export const routes = {
   settingsWorkspace: "/settings/workspace",
   settingsTeams: "/settings/teams",
   settingsHotkeys: "/settings/hotkeys",
+  settingsConnections: "/settings/connections",
   onboarding: "/onboarding",
   newProject: "/new",
   signIn: "/sign-in",
