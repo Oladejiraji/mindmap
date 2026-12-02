@@ -10,6 +10,7 @@
 
 import type * as auth from "../auth.js";
 import type * as chat from "../chat.js";
+import type * as connections from "../connections.js";
 import type * as crons from "../crons.js";
 import type * as documents from "../documents.js";
 import type * as edges from "../edges.js";
@@ -23,6 +24,8 @@ import type * as lib_attach from "../lib/attach.js";
 import type * as lib_auth from "../lib/auth.js";
 import type * as lib_canvasOps from "../lib/canvasOps.js";
 import type * as lib_chatTurns from "../lib/chatTurns.js";
+import type * as lib_connections_crypto from "../lib/connections/crypto.js";
+import type * as lib_connections_services from "../lib/connections/services.js";
 import type * as lib_context from "../lib/context.js";
 import type * as lib_demoSeed from "../lib/demoSeed.js";
 import type * as lib_document from "../lib/document.js";
@@ -32,6 +35,7 @@ import type * as lib_files from "../lib/files.js";
 import type * as lib_functions from "../lib/functions.js";
 import type * as lib_graph from "../lib/graph.js";
 import type * as lib_integrations_googleDocs from "../lib/integrations/googleDocs.js";
+import type * as lib_integrations_googleDocsApi from "../lib/integrations/googleDocsApi.js";
 import type * as lib_integrations_index from "../lib/integrations/index.js";
 import type * as lib_integrations_types from "../lib/integrations/types.js";
 import type * as lib_llm from "../lib/llm.js";
@@ -76,6 +80,7 @@ import type {
 declare const fullApi: ApiFromModules<{
   auth: typeof auth;
   chat: typeof chat;
+  connections: typeof connections;
   crons: typeof crons;
   documents: typeof documents;
   edges: typeof edges;
@@ -89,6 +94,8 @@ declare const fullApi: ApiFromModules<{
   "lib/auth": typeof lib_auth;
   "lib/canvasOps": typeof lib_canvasOps;
   "lib/chatTurns": typeof lib_chatTurns;
+  "lib/connections/crypto": typeof lib_connections_crypto;
+  "lib/connections/services": typeof lib_connections_services;
   "lib/context": typeof lib_context;
   "lib/demoSeed": typeof lib_demoSeed;
   "lib/document": typeof lib_document;
@@ -98,6 +105,7 @@ declare const fullApi: ApiFromModules<{
   "lib/functions": typeof lib_functions;
   "lib/graph": typeof lib_graph;
   "lib/integrations/googleDocs": typeof lib_integrations_googleDocs;
+  "lib/integrations/googleDocsApi": typeof lib_integrations_googleDocsApi;
   "lib/integrations/index": typeof lib_integrations_index;
   "lib/integrations/types": typeof lib_integrations_types;
   "lib/llm": typeof lib_llm;

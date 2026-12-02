@@ -1,6 +1,7 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import { canvasOpValidator, suggestionStatusValidator } from "./lib/canvasOps";
+import { serviceValidator } from "./lib/connections/services";
 import { nodeDataValidator } from "./nodeTypes";
 
 export const teamSizeValidator = v.union(
@@ -201,9 +202,47 @@ export default defineSchema({
     fetchedAt: v.number(),
     /** Why the last fetch failed, if it did. The copy from before stays. */
     problem: v.optional(v.string()),
+    /** The last fetch failed because it's private: connecting this service (as its owner) would read it. */
+    needsConnection: v.optional(serviceValidator),
   })
     .index("by_nodeId", ["nodeId"])
     .searchIndex("search_content", { searchField: "content", filterFields: ["userId"] }),
+
+  /**
+   * A user's sign-in to another service (Google…), so Mindmap can read
+   * their private pages there (convex/connections.ts). One per user and
+   * service. Tokens are encrypted (lib/connections/crypto) and never leave
+   * the server.
+   */
+  connections: defineTable({
+    userId: v.string(),
+    service: serviceValidator,
+    /** Which account, to show ("you@gmail.com"). */
+    account: v.string(),
+    /** What the service granted. */
+    scopes: v.array(v.string()),
+    /** Encrypted. */
+    accessToken: v.string(),
+    /** Encrypted. */
+    refreshToken: v.optional(v.string()),
+    /** When the access token expires (ms). */
+    expiresAt: v.number(),
+    /** The service refused the tokens (revoked, expired): it needs connecting again. */
+    broken: v.optional(v.boolean()),
+  }).index("by_userId_and_service", ["userId", "service"]),
+
+  /** A sign-in to a service in progress: one use, for a few minutes, by the user who started it. */
+  connectionStarts: defineTable({
+    /** The OAuth `state`: random, and how the callback finds this. */
+    state: v.string(),
+    userId: v.string(),
+    service: serviceValidator,
+    /** The PKCE verifier. */
+    verifier: v.string(),
+    /** The app path to go back to afterwards. */
+    returnTo: v.string(),
+    expiresAt: v.number(),
+  }).index("by_state", ["state"]),
 
   /** A node's AI thread. Any node type can have one; a chat node's card is its thread. */
   chats: defineTable({

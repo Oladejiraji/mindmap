@@ -53,7 +53,8 @@ describe("links", () => {
 
   test("a doc that isn't public, or doesn't exist, says so", async () => {
     docs = { [DOC_ID]: "private" };
-    expect(await googleDocs.fetch(DOC_ID)).toEqual({ ok: false, problem: NOT_PUBLIC });
+    // Not connected (no token to ask for): connecting would read it.
+    expect(await googleDocs.fetch(DOC_ID)).toEqual({ ok: false, problem: NOT_PUBLIC, needsConnection: "google" });
     expect(await googleDocs.fetch("x".repeat(30))).toMatchObject({ ok: false, problem: expect.stringMatching(/Couldn't find/) });
   });
 });
@@ -92,7 +93,7 @@ describe("adding a linked doc", () => {
     const { projectId } = await newProject(alice);
     docs = { [DOC_ID]: "private" };
     await expect(alice.action(api.linkedDocs.add, { projectId, url: LINK, position: { x: 0, y: 0 } })).rejects.toThrow(
-      /isn't public/,
+      /is private/,
     );
     await expect(
       alice.action(api.linkedDocs.add, { projectId, url: "https://example.com", position: { x: 0, y: 0 } }),

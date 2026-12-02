@@ -1,5 +1,24 @@
-/** What a provider's fetch gives back: the page as markdown, or why it couldn't be read. */
-export type Fetched = { ok: true; title: string; content: string } | { ok: false; problem: string };
+import type { ServiceName } from "../connections/services";
+
+/**
+ * What a provider's fetch gives back: the page as markdown, or why it
+ * couldn't be read, and whether connecting a service (as the doc's owner)
+ * would read it.
+ */
+export type Fetched =
+  | { ok: true; title: string; content: string }
+  | { ok: false; problem: string; needsConnection?: ServiceName };
+
+export type FetchOptions = {
+  /** For tests. */
+  fetchFn?: typeof fetch;
+  /**
+   * The doc owner's token for the provider's service, if they've connected
+   * it. Only asked for when the page isn't public: a public page is always
+   * read without it.
+   */
+  accessToken?: () => Promise<string | null>;
+};
 
 /**
  * A place linked docs come from (Google Docs, later Notion…). Plain
@@ -22,6 +41,8 @@ export type Provider = {
    * asks for a new one after a refresh.
    */
   thumbnailUrl: (externalId: string, version?: number) => string;
-  /** Reads the page. Runs in an action. `fetchFn` is for tests. */
-  fetch: (externalId: string, fetchFn?: typeof fetch) => Promise<Fetched>;
+  /** The service whose connection reads its private pages, if any. */
+  connection?: ServiceName;
+  /** Reads the page. Runs in an action. */
+  fetch: (externalId: string, options?: FetchOptions) => Promise<Fetched>;
 };
