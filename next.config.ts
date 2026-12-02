@@ -6,6 +6,9 @@ const nextConfig: NextConfig = {
   // Agentation bottom-right, page actions top-right). Errors still show the
   // full-screen dev overlay.
   devIndicators: false,
+  // The dev address portless serves (a real domain, so Google sign-in
+  // accepts it). Without this, hot reload is blocked from it.
+  allowedDevOrigins: ["*.dev.rndrealm.com"],
   turbopack: {
     // Pin the root to this project. Without it, a stray lockfile in a parent
     // directory (e.g. ~/package-lock.json) makes Turbopack treat that parent
