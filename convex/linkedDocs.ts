@@ -50,19 +50,18 @@ const fetchedValidator = v.union(
   v.object({ ok: v.literal(false), problem: v.string(), needs: v.optional(accessNeedValidator) }),
 );
 
-/** Where a linked doc is from, whose it is, and whether they've asked to edit it. */
-type DocSource = { owner: string; provider: ProviderName; externalId: string; editing?: boolean };
+/** Where a linked doc is from, and whose it is (read as them if they're connected). */
+type DocSource = { owner: string; provider: ProviderName; externalId: string };
 
 /**
- * Reads linked docs. A public one is read without anyone's token, unless
- * its owner has asked to edit it; a private one (or one being edited)
- * with its owner's connection to the provider's service. A token is
- * fetched only if needed, and once per owner and service however many
- * docs need it, so docs read together don't each refresh an expired one.
+ * Reads linked docs, as their owner if they've connected the provider's
+ * service (so they're editable), otherwise a public one without a token.
+ * A token is fetched once per owner and service however many docs need
+ * it, so docs read together don't each refresh an expired one.
  */
 function docReader(ctx: ActionCtx) {
   const tokens = new Map<string, Promise<string | null>>();
-  return ({ owner, provider, externalId, editing }: DocSource): Promise<Fetched> => {
+  return ({ owner, provider, externalId }: DocSource): Promise<Fetched> => {
     const def = PROVIDERS[provider];
     const service = def.connection;
     const token = () => {
@@ -70,7 +69,7 @@ function docReader(ctx: ActionCtx) {
       if (!tokens.has(key)) tokens.set(key, service ? accessTokenFor(ctx, owner, service) : Promise.resolve(null));
       return tokens.get(key)!;
     };
-    return def.fetch(externalId, { accessToken: service ? token : undefined, editing });
+    return def.fetch(externalId, { accessToken: service ? token : undefined });
   };
 }
 
@@ -239,8 +238,7 @@ export const sourceOf = internalQuery({
   handler: async (ctx, args) => {
     const { node } = await requireNode({ ...ctx, userId: args.userId }, args.nodeId);
     if (node.data.type !== "linkedDoc") throw new ConvexError("Not a linked doc");
-    const copy = await copyOf(ctx, node._id);
-    return { owner: node.userId, provider: node.data.provider, externalId: node.data.externalId, editing: copy?.editing ?? false };
+    return { owner: node.userId, provider: node.data.provider, externalId: node.data.externalId };
   },
 });
 
@@ -316,7 +314,7 @@ export const applyEdits = internalAction({
           continue;
         }
         applied.push(item.title);
-        await ctx.runMutation(internal.linkedDocs.write, { nodeId: item.nodeId, result: await read({ ...item, editing: true }) });
+        await ctx.runMutation(internal.linkedDocs.write, { nodeId: item.nodeId, result: await read(item) });
       } catch (err) {
         console.error("[linkedDocs] applying edits failed:", err instanceof Error ? err.message : "unknown");
         failed.push({ title: item.title, problem: "Something went wrong. Ask again." });
@@ -415,7 +413,6 @@ export const waitingOf = internalQuery({
           owner: node.userId,
           provider: node.data.provider,
           externalId: node.data.externalId,
-          editing: copy.editing ?? false,
         });
       }
       if (docs.length >= MAX_REFRESH) break;
@@ -439,7 +436,6 @@ export const stale = internalQuery({
           owner: node.userId,
           provider: node.data.provider,
           externalId: node.data.externalId,
-          editing: copy.editing ?? false,
         });
       }
     }

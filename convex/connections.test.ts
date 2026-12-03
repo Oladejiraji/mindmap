@@ -174,13 +174,13 @@ describe("connecting Google", () => {
 });
 
 describe("private linked docs", () => {
-  test("a public doc is read without anyone's token, even when connected", async () => {
+  test("connected, even a public doc is read through its owner's account, so it can be edited", async () => {
     const { alice } = await connected();
     const { projectId } = await newProject(alice);
     calls.length = 0;
     const { nodeId } = await alice.action(api.linkedDocs.add, { projectId, url: LINK, position: { x: 0, y: 0 } });
-    expect(await alice.query(api.linkedDocs.get, { nodeId })).toMatchObject({ content: "# Resume\n\nPublic copy." });
-    expect(calls.some((c) => c.url.includes("docs.googleapis.com") || c.url.includes("/token"))).toBe(false);
+    expect(await alice.query(api.linkedDocs.get, { nodeId })).toMatchObject({ content: "Private copy." });
+    expect(calls.some((c) => c.url.includes("/export?format=md"))).toBe(false);
   });
 
   test("a private doc is read with its owner's connection", async () => {

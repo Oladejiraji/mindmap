@@ -27,7 +27,7 @@ export type Fetched =
       title: string;
       content: string;
       editable?: EditableDoc;
-      /** Asked to be read as its owner (to edit it), it couldn't be, so it was read as public, read-only: why. */
+      /** Its owner is connected but it couldn't be read as them, so it was read as public, read-only: why. */
       editProblem?: string;
     }
   | { ok: false; problem: string; needs?: AccessNeed };
@@ -37,16 +37,10 @@ export type FetchOptions = {
   fetchFn?: typeof fetch;
   /**
    * The doc owner's token for the provider's service, if they've connected
-   * it. Only asked for when the page isn't public: a public page is always
-   * read without it.
+   * it. With one, the page is read as them, public or not, so it comes back
+   * editable; without, a public page is read without a token, read-only.
    */
   accessToken?: () => Promise<string | null>;
-  /**
-   * Its owner asked to edit it: read as them (with `accessToken`) even if
-   * it's public, so it comes back editable. Otherwise a public page is
-   * read without a token, read-only.
-   */
-  editing?: boolean;
 };
 
 /**

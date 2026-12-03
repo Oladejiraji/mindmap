@@ -6,9 +6,10 @@ import type { Fetched, Provider } from "./types";
  * export URL, as Google's markdown, with no sign-in: always tried first,
  * so a public doc never goes through anyone's account. A doc that isn't
  * public sends Google's sign-in page instead; then it's read through the
- * Docs API with the owner's Google connection, if they have one. A doc
- * its owner has asked to edit is read through the API even if it's public,
- * since editing needs where each paragraph sits.
+ * Docs API with the owner's Google connection, if they have one. An owner
+ * who's connected has every doc read through the API, public too, so it's
+ * editable (editing needs where each paragraph sits); without a connection
+ * a public doc reads as before, read-only.
  */
 
 const LINK = /^https?:\/\/docs\.google\.com\/document\/(?:u\/\d+\/)?d\/([\w-]{20,})(?:[/?#]\S*)?$/;
@@ -35,8 +36,8 @@ export const googleDocs: Provider = {
   thumbnailUrl: (docId, version) =>
     `https://drive.google.com/thumbnail?id=${docId}&sz=w800${version ? `&v=${version}` : ""}`,
   connection: "google",
-  fetch: async (docId, { fetchFn = fetch, accessToken, editing = false } = {}) => {
-    const ownerToken = editing ? await accessToken?.() : null;
+  fetch: async (docId, { fetchFn = fetch, accessToken } = {}) => {
+    const ownerToken = await accessToken?.();
     if (ownerToken) {
       const read = await readPrivate(docId, ownerToken, fetchFn);
       if (read.ok) return read;
@@ -44,11 +45,10 @@ export const googleDocs: Provider = {
       const published = await readPublic(docId, fetchFn);
       return published.ok ? { ...published, editProblem: read.problem } : read;
     }
+    // Not connected: a public doc still reads, read-only; a private one waits for a connection.
     const published = await readPublic(docId, fetchFn);
     if (published.ok || published.problem !== NOT_PUBLIC) return published;
-    const token = await accessToken?.();
-    if (!token) return { ok: false, problem: NOT_PUBLIC, needs: { service: "google", reason: "connect" } };
-    return await readPrivate(docId, token, fetchFn);
+    return { ok: false, problem: NOT_PUBLIC, needs: { service: "google", reason: "connect" } };
   },
   edit: async (docId, editable, edits, token, fetchFn = fetch) => {
     const result = await restDocsClient(token, fetchFn).batchUpdate(docId, editRequests(editable.blocks, edits), editable.revisionId);

@@ -171,10 +171,10 @@ describe("reading", () => {
     expect(await shown(users, users.chatId)).toContain('type="linkedDoc" title="Resume" editable="false">\nPublic copy.');
   });
 
-  test("connected, a public doc is still read without a token until it's asked to be edited", async () => {
+  test("connected, a public doc is read as its owner, editable from the start: nothing to ask for", async () => {
     const users = await linked();
-    expect(calls.some((c) => c.url.startsWith("https://docs.googleapis.com/v1/documents/"))).toBe(false);
-    expect(await shown(users, users.chatId)).toContain('editable="false">\nPublic copy.');
+    expect(calls.some((c) => c.url.includes("/export?format=md"))).toBe(false);
+    expect(await shown(users, users.chatId)).toContain('title="Resume" editable="true">');
   });
 
   test("asked to edit, it's read as its owner from then on, numbered for the AI, and ready to ask again", async () => {
@@ -195,7 +195,8 @@ describe("reading", () => {
   });
 
   test("the AI asking for edit access, or suggesting edits to a read-only doc anyway, needs edit access; the edits are dropped", async () => {
-    const users = await linked();
+    // Not connected, so the public doc is read-only.
+    const users = await linked({ connected: false });
     const context = (await users.t.run(async (ctx) => await buildPromptContext(ctx, users.chatId)))!;
     const need = { nodeId: users.docId, title: "Resume", provider: "googleDocs", service: "google" };
     const tried = [
@@ -226,7 +227,10 @@ describe("editing, when things don't fit", () => {
       await ctx.db.patch(users.docId, { userId: "bob" });
     });
     await reply(users, users.chatId, { needsEditAccess: [users.docId] });
-    expect(calls.some((c) => c.url.startsWith("https://docs.googleapis.com/v1/documents/"))).toBe(false);
+    const copy = await users.t.run(
+      async (ctx) => await ctx.db.query("linkedDocs").withIndex("by_nodeId", (q) => q.eq("nodeId", users.docId)).unique(),
+    );
+    expect(copy?.editing).toBeUndefined();
     expect(await users.alice.query(api.linkedDocs.editStateOf, { nodeIds: [users.docId] })).toEqual([{ nodeId: users.docId, state: "notYours" }]);
   });
 
