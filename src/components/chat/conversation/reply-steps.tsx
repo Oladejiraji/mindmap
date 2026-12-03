@@ -1,7 +1,7 @@
 "use client";
 
 import { Collapsible } from "@base-ui/react/collapsible";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, X } from "lucide-react";
 import { ThinkingOrb } from "thinking-orbs";
 import type { Doc } from "@convex/dataModel";
 import { CheckIcon } from "@/components/icons/check-icon";
@@ -17,7 +17,8 @@ import { hostOf } from "./message-pages";
  * the web pages it read, then whether it suggested changes.
  */
 
-type Step = { label: string; detail?: string };
+/** `failed`: something it tried and couldn't do, marked so. */
+type Step = { label: string; detail?: string; failed?: boolean };
 
 /** "2 nodes and 5 messages": what it reads, in a few words. */
 function readsSummary(nodes: number, messages: number): string {
@@ -61,7 +62,14 @@ function doneSteps(message: Doc<"messages">, reads: string[], priorMessages: num
   if (read.length > 0) {
     steps.push({ label: read.length === 1 ? "Read a web page" : "Read web pages", detail: sitesSummary(read) });
   }
-  if (unread.length > 0) steps.push({ label: "Couldn't read", detail: sitesSummary(unread) });
+  if (unread.length > 0) steps.push({ label: "Couldn't read", detail: sitesSummary(unread), failed: true });
+  const needs = message.needsEditAccess ?? [];
+  const tried = needs.filter((doc) => doc.attempted);
+  const asked = needs.filter((doc) => !doc.attempted);
+  if (tried.length > 0) {
+    steps.push({ label: "Couldn't suggest edits", detail: tried.map((doc) => doc.title).join(" · "), failed: true });
+  }
+  if (asked.length > 0) steps.push({ label: "Needs edit access", detail: asked.map((doc) => doc.title).join(" · ") });
   if (suggested) steps.push({ label: "Suggested changes" });
   return steps;
 }
@@ -112,7 +120,11 @@ export function ReplySteps({
         <ul aria-label="What this reply did" className="flex flex-col gap-1 pt-1.5">
           {steps.map((step) => (
             <li key={step.label} className="flex min-w-0 items-center gap-2 text-caption-lg">
-              <CheckIcon aria-hidden className="size-3.5 shrink-0 text-fg-tertiary" />
+              {step.failed ? (
+                <X aria-hidden className="size-3.5 shrink-0 text-destructive" />
+              ) : (
+                <CheckIcon aria-hidden className="size-3.5 shrink-0 text-fg-tertiary" />
+              )}
               <span className="shrink-0 text-fg-secondary">{step.label}</span>
               <RenderIf condition={!!step.detail}>
                 <span className="truncate text-fg-tertiary">{step.detail}</span>

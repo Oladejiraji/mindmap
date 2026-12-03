@@ -1,12 +1,14 @@
 import type { TypedToolCall } from "ai";
 import type { QueryCtx } from "../_generated/server";
-import type { Doc } from "../_generated/dataModel";
+import type { Doc, Id } from "../_generated/dataModel";
+import type { ServiceName } from "./connections/services";
 import type { CanvasOp, NodeRef, UnplacedOp } from "./canvasOps";
 import type { PromptContext } from "./context";
-import { applyEdits, DocumentEditError } from "./document";
+import { applyEdits, checkBlockEdits, DocumentEditError } from "./document";
 import { DEFAULT_SIZES } from "./nodeSizes";
 import { placerBeside } from "./placement";
-import { chatTools, MAX_NEW_NODES, PROPOSE_TOOL } from "./tools";
+import { chatTools, MAX_NEW_NODES, PROPOSE_TOOL, REQUEST_EDIT_ACCESS_TOOL } from "./tools";
+import type { ProviderName } from "./integrations";
 
 /*
  * From the model's tool call to a suggestion: its changes as canvas ops,
@@ -72,25 +74,69 @@ export function readSuggestion(
 
   const edited = new Set<string>();
   for (const edit of edits) {
-    const document = byHandle.get(edit.document.trim());
-    if (!document || document.type !== "document" || document.version === undefined || edited.has(document.handle)) {
-      console.warn("Dropped edits to a document the model wasn't shown:", edit.document);
+    const target = byHandle.get(edit.document.trim());
+    // A document, or a linked doc the AI was shown as editable blocks.
+    const editable = target?.type === "document" ? target.version !== undefined : !!target?.editable;
+    if (!target || !editable || edited.has(target.handle)) {
+      console.warn("Dropped edits to a document the model wasn't shown as editable:", edit.document);
       continue;
     }
     if (edit.changes.length === 0) continue;
     try {
-      applyEdits(document.body, edit.changes);
+      if (target.editable) checkBlockEdits(target.editable.blocks, edit.changes);
+      else applyEdits(target.body, edit.changes);
     } catch (err) {
       if (!(err instanceof DocumentEditError)) throw err;
       console.warn("Dropped an invalid document edit:", err.message, JSON.stringify(edit.changes));
       continue;
     }
-    edited.add(document.handle);
-    ops.push({ op: "editDocument", nodeId: document.nodeId, baseVersion: document.version, edits: edit.changes });
+    edited.add(target.handle);
+    ops.push(
+      target.editable
+        ? { op: "editLinkedDoc", nodeId: target.nodeId, revision: target.editable.revision, edits: edit.changes }
+        : { op: "editDocument", nodeId: target.nodeId, baseVersion: target.version!, edits: edit.changes },
+    );
   }
 
   if (ops.length === 0) return undefined;
   return { reason: reason.trim().slice(0, 300), ops };
+}
+
+/** A linked doc a reply needs edit access to (schema's editAccessNeedValidator). */
+export type EditAccessNeed = {
+  nodeId: Id<"nodes">;
+  title: string;
+  provider: ProviderName;
+  service?: ServiceName;
+  attempted: boolean;
+};
+
+/**
+ * The linked docs the reply needs edit access to: ones the model asked for
+ * (request_edit_access), and ones it suggested edits to that it wasn't
+ * shown as editable (dropped from its suggestion). Shown under the reply
+ * as a card to allow editing, rather than a suggestion quietly vanishing.
+ */
+export function editAccessNeeded(toolCalls: TypedToolCall<typeof chatTools>[], context: PromptContext): EditAccessNeed[] {
+  const byHandle = new Map(context.upstream.map((n) => [n.handle, n]));
+  const needed = new Map<string, EditAccessNeed>();
+  const add = (handle: string, attempted: boolean) => {
+    const target = byHandle.get(handle.trim());
+    if (target?.type !== "linkedDoc" || target.editable || !target.provider || needed.has(target.nodeId)) return;
+    needed.set(target.nodeId, {
+      nodeId: target.nodeId,
+      title: target.title,
+      provider: target.provider,
+      ...(target.service && { service: target.service }),
+      attempted,
+    });
+  };
+  for (const call of toolCalls) {
+    if (call.dynamic) continue;
+    if (call.toolName === PROPOSE_TOOL) for (const edit of call.input.edits ?? []) add(edit.document, true);
+    else if (call.toolName === REQUEST_EDIT_ACCESS_TOOL) for (const handle of call.input.documents) add(handle, false);
+  }
+  return [...needed.values()];
 }
 
 /**

@@ -56,6 +56,8 @@ export function NodeConversation({
   const retry = () => {
     retryReply({ nodeId }).catch((err) => handleError(err, "Couldn't try again"));
   };
+  const sendMessage = useMutation(api.chat.send);
+  const send = (content: string) => sendMessage({ nodeId, content }).then(() => undefined);
 
   if (isLoading) return loading;
   if (!messages?.length) return empty;
@@ -67,8 +69,9 @@ export function NodeConversation({
       suggestion={suggestions.get(message._id)}
       priorMessages={i}
       reads={reads}
-      // Only the last reply can be tried again.
+      // Only the last reply can be tried again, or answered from a card in it.
       onRetry={i === messages.length - 1 ? retry : undefined}
+      onSend={i === messages.length - 1 ? send : undefined}
       onBranch={onBranch}
     />
   );

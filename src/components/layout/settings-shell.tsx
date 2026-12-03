@@ -9,9 +9,11 @@ import {
   Building2,
   ChartColumn,
   Palette,
+  Plug,
   SquareUser,
 } from "lucide-react";
 import { ImportIcon } from "@/components/icons/import-icon";
+import { lastAppPath } from "@/lib/last-app-path";
 import { SecurityIcon } from "@/components/icons/security-icon";
 import { FlameIcon } from "@/components/icons/flame-icon";
 import { PersonalizationIcon } from "@/components/icons/personalization-icon";
@@ -108,8 +110,15 @@ export function SettingsShell({ children }: { children: ReactNode }) {
         aria-label="Settings"
         className="flex w-56 shrink-0 flex-col px-3 pt-3 pb-4"
       >
+        {/* Back to the page you came from (a canvas…), read on click; home if there isn't one. */}
         <Link
           href={routes.home}
+          onClick={(e) => {
+            const back = lastAppPath();
+            if (!back || e.metaKey || e.ctrlKey || e.shiftKey) return;
+            e.preventDefault();
+            router.push(back);
+          }}
           className={cn(row, "mb-5 w-fit pr-3")}
           prefetch
         >
@@ -130,6 +139,10 @@ export function SettingsShell({ children }: { children: ReactNode }) {
             <NavLink href={routes.settingsHotkeys}>
               <HotkeysIcon />
               Hotkeys
+            </NavLink>
+            <NavLink href={routes.settingsConnections}>
+              <Plug />
+              Connections
             </NavLink>
             <Soon icon={<Palette />}>Appearance</Soon>
           </NavGroup>

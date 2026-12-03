@@ -9,7 +9,6 @@ import {
 } from "react";
 import { decodeHtmlEntities, type Editor } from "@tiptap/core";
 import { EditorContent, useEditor, useEditorState } from "@tiptap/react";
-import { parseLink } from "@convex-lib/integrations";
 import StarterKit from "@tiptap/starter-kit";
 import { Placeholder } from "@tiptap/extensions";
 import { Markdown } from "@tiptap/markdown";
@@ -131,8 +130,12 @@ export type ChatInputProps = {
   attachments?: TileData[];
   /** Turns on attaching: the + button, pasting files and dropping them on the box. */
   onAttach?: (files: File[]) => void;
-  /** Attaches a pasted link to a doc a provider can read (a Google Doc…), instead of pasting it as text. */
-  onAttachLink?: (url: string) => void;
+  /**
+   * The message changed: its text as you see it (not markdown: a link's
+   * hidden address, or `\_` escapes, would read as other links), and
+   * whether it was a paste. For attaching the doc links in it.
+   */
+  onDraftChange?: (text: string, pasted: boolean) => void;
   onRemoveAttachment?: (key: string) => void;
   /** Opens what a tile was made into. */
   onOpenAttachment?: (key: string) => void;
@@ -146,8 +149,8 @@ export type ChatInputProps = {
  * The chat composer: a markdown text box (Tiptap) with Send/Stop, a +
  * button, and optional context chips and starters. With `onAttach`, the
  * + button picks files, and files pasted or dropped on the box are
- * attached too, shown as tiles above the text. With `onAttachLink`, a
- * pasted link to a doc a provider can read is attached the same way.
+ * attached too, shown as tiles above the text. `onDraftChange` hears
+ * each change to the text, so links to docs in it can be attached too.
  *
  * Enter sends, Shift+Enter breaks the line; inside a list or code block,
  * Enter edits and Cmd/Ctrl+Enter sends. The text clears only once
@@ -168,7 +171,7 @@ export function ChatInput({
   className,
   attachments = [],
   onAttach,
-  onAttachLink,
+  onDraftChange,
   onRemoveAttachment,
   onOpenAttachment,
   attachmentsBusy = false,
@@ -180,7 +183,9 @@ export function ChatInput({
   const pickerRef = useRef<HTMLInputElement>(null);
   // The latest onAttach, for the editor's paste handler (made once).
   const attachRef = useRef(onAttach);
-  const attachLinkRef = useRef(onAttachLink);
+  const draftChangeRef = useRef(onDraftChange);
+  // The next change is a paste: its links are attached at once.
+  const pastedRef = useRef(false);
   // The editor's handlers are created once, so they call through refs.
   const submitRef = useRef<() => void>(() => {});
   const finishFillRef = useRef<() => void>(() => {});
@@ -215,6 +220,10 @@ export function ChatInput({
     autofocus: "end",
     // Next.js renders on the server first; the editor must start on the client.
     immediatelyRender: false,
+    onUpdate: ({ editor }) => {
+      draftChangeRef.current?.(editor.getText(), pastedRef.current);
+      pastedRef.current = false;
+    },
     // Carry over anything typed into the plain box before the editor started.
     onCreate: ({ editor }) => {
       const typed = typedRef.current;
@@ -242,18 +251,15 @@ export function ChatInput({
           return false;
         },
       },
-      // Pasted files, and a pasted link to a doc, are attached rather than pasted as text.
+      // Pasted files are attached rather than pasted. Pasted text (a link
+      // to a doc too) is pasted, and its links attached at once.
       handlePaste: (_view, event) => {
         const files = [...(event.clipboardData?.files ?? [])];
         if (files.length > 0 && attachRef.current) {
           attachRef.current(files);
           return true;
         }
-        const text = event.clipboardData?.getData("text/plain") ?? "";
-        if (files.length === 0 && attachLinkRef.current && parseLink(text)) {
-          attachLinkRef.current(text.trim());
-          return true;
-        }
+        pastedRef.current = true;
         return false;
       },
     },
@@ -341,7 +347,7 @@ export function ChatInput({
     submitRef.current = () => void handleSend();
     finishFillRef.current = finishFill;
     attachRef.current = onAttach;
-    attachLinkRef.current = onAttachLink;
+    draftChangeRef.current = onDraftChange;
   });
 
   const hasFiles = (e: React.DragEvent) => e.dataTransfer.types.includes("Files");

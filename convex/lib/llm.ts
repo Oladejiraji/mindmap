@@ -13,8 +13,8 @@ import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { toModelInput, type ModelInput, type PromptContext } from "./context";
 import { CHAT_MODEL, MAX_PAGE_READS, MAX_PAGE_TOKENS, TITLE_MODEL } from "./models";
-import { readSuggestion, type ReadSuggestion } from "./suggestions";
-import { chatTools, PROPOSE_TOOL } from "./tools";
+import { editAccessNeeded, readSuggestion, type EditAccessNeed, type ReadSuggestion } from "./suggestions";
+import { chatTools, PROPOSE_TOOL, REQUEST_EDIT_ACCESS_TOOL } from "./tools";
 
 const PATCH_INTERVAL_MS = 100;
 
@@ -39,6 +39,7 @@ export async function streamAssistantResponse(
   let buffer = "";
   let lastPatch = Date.now();
   let suggestion: ReadSuggestion | undefined;
+  let needsEditAccess: EditAccessNeed[] = [];
   let failed = false;
   let closed = false;
 
@@ -120,16 +121,24 @@ export async function streamAssistantResponse(
       return;
     }
     const proposed = (await result.toolCalls).filter(
-      (call): call is TypedToolCall<typeof chatTools> => call.toolName === PROPOSE_TOOL,
+      (call): call is TypedToolCall<typeof chatTools> =>
+        call.toolName === PROPOSE_TOOL || call.toolName === REQUEST_EDIT_ACCESS_TOOL,
     );
     suggestion = readSuggestion(proposed, context);
+    needsEditAccess = editAccessNeeded(proposed, context);
     logUsage(nodeId, context, await result.usage);
   } catch (err) {
     console.error("Reply failed:", err);
     failed = true;
   }
 
-  await ctx.runMutation(internal.messages.finishStreamingMessage, { messageId, content: buffer, failed, suggestion });
+  await ctx.runMutation(internal.messages.finishStreamingMessage, {
+    messageId,
+    content: buffer,
+    failed,
+    suggestion,
+    ...(needsEditAccess.length > 0 && { needsEditAccess }),
+  });
 }
 
 /** A page read's result as the reply's page: its title, or that it failed (Anthropic reports some failures as results). */

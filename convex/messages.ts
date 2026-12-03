@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import { ConvexError } from "convex/values";
 import { internalMutation } from "./_generated/server";
+import { internal } from "./_generated/api";
 import type { MutationCtx } from "./_generated/server";
 import type { Doc } from "./_generated/dataModel";
 import { findNode } from "./lib/access";
@@ -9,7 +10,7 @@ import { placeOps } from "./lib/suggestions";
 import { userQuery } from "./lib/functions";
 import { countReply } from "./lib/replying";
 import { MAX_PAGE_READS } from "./lib/models";
-import { pageReadValidator } from "./schema";
+import { editAccessNeedValidator, pageReadValidator } from "./schema";
 
 /** A reply's pages are kept to what it can read, with room for retries. */
 const MAX_PAGES = MAX_PAGE_READS * 2;
@@ -135,14 +136,28 @@ export const finishStreamingMessage = internalMutation({
     /** The model call failed. The text so far is kept. */
     failed: v.optional(v.boolean()),
     suggestion: v.optional(v.object({ reason: v.string(), ops: v.array(unplacedOpValidator) })),
+    /** Linked docs it needs edit access to (asked for, or edits to them dropped). */
+    needsEditAccess: v.optional(
+      v.array(editAccessNeedValidator),
+    ),
   },
   handler: async (ctx, args) => {
     const message = await getMessage(ctx, args.messageId);
     if (!message.isStreaming) return null;
-    await closeReply(ctx, message, { content: args.content, ...(args.failed && { interrupted: "failed" as const }) });
-
+    await closeReply(ctx, message, {
+      content: args.content,
+      ...(args.failed && { interrupted: "failed" as const }),
+      ...(args.needsEditAccess && { needsEditAccess: args.needsEditAccess }),
+    });
     const chat = await ctx.db.get(message.chatId);
     const node = chat && (await ctx.db.get(chat.nodeId));
+    // Asked to edit: the chat owner's docs switch to being read as them, so they're editable next time.
+    if (args.needsEditAccess?.length && node) {
+      await ctx.runMutation(internal.linkedDocs.markEditing, {
+        nodeIds: args.needsEditAccess.map((doc) => doc.nodeId),
+        owner: node.userId,
+      });
+    }
     if (!args.suggestion || args.failed || !node) return null;
     const pending = await ctx.db
       .query("suggestions")
@@ -180,7 +195,7 @@ export const expireReply = internalMutation({
 export async function closeReply(
   ctx: MutationCtx,
   message: Doc<"messages">,
-  fields: { content?: string; interrupted?: "failed" | "stopped" },
+  fields: Partial<Pick<Doc<"messages">, "content" | "interrupted" | "needsEditAccess">>,
 ) {
   await ctx.db.patch(message._id, {
     ...fields,

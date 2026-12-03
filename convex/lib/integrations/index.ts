@@ -24,4 +24,5 @@ export function parseLink(text: string): { provider: ProviderName; externalId: s
   return null;
 }
 
-export type { Fetched, Provider } from "./types";
+export { editableDocValidator } from "./types";
+export type { EditableDoc, Fetched, FetchOptions, Provider } from "./types";

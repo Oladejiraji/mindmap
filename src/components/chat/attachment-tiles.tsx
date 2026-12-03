@@ -33,6 +33,10 @@ export type TileData = {
   provider?: ProviderName;
   /** Still uploading: a spinner over it, and it can't be opened. */
   busy?: boolean;
+  /** Why it couldn't be attached (a link to a doc that isn't there), shown on it. */
+  problem?: string;
+  /** The tile it took the place of (its link was edited), so it stays put rather than leaving and springing in again. */
+  slot?: string;
 };
 
 export function AttachmentTiles({
@@ -57,7 +61,7 @@ export function AttachmentTiles({
       <AnimatePresence initial={false}>
         {tiles.map((tile) => (
           <motion.div
-            key={tile.key}
+            key={tile.slot ?? tile.key}
             layout
             initial={{ opacity: 0, scale: 0.8 }}
             animate={{ opacity: 1, scale: 1 }}
@@ -193,8 +197,8 @@ function LinkCard({ tile, small }: { tile: TileData; small: boolean }) {
       </span>
       <span className="min-w-0">
         <span className="block truncate text-body-sm font-medium text-fg-primary">{tile.title}</span>
-        <span className="block truncate text-caption-lg text-fg-tertiary">
-          {tile.provider ? PROVIDERS[tile.provider].label : NODE_META.linkedDoc.label}
+        <span className={cn("block truncate text-caption-lg", tile.problem ? "text-destructive" : "text-fg-tertiary")}>
+          {tile.problem ?? (tile.provider ? PROVIDERS[tile.provider].label : NODE_META.linkedDoc.label)}
         </span>
       </span>
     </div>

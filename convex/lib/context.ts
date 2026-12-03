@@ -5,7 +5,10 @@ import { keptOps, suggestionState, type CanvasOp, type SuggestionState } from ".
 import { documentOf } from "./documentRows";
 import { chatTurns } from "./chatTurns";
 import { splitBlocks } from "./document";
-import { PROPOSE_TOOL } from "./tools";
+import { PROPOSE_TOOL, REQUEST_EDIT_ACCESS_TOOL } from "./tools";
+import { PROVIDERS, type ProviderName } from "./integrations";
+import type { ServiceName } from "./connections/services";
+import type { EditableContent } from "../nodeTypes/types";
 
 /*
  * What the AI reads when a node's thread gets a reply, in two steps:
@@ -36,6 +39,11 @@ export type UpstreamNode = {
   body: string;
   /** A document's version as read, for edits made against it. */
   version?: number;
+  /** A linked doc the AI can edit: its blocks, and the version they were read at. */
+  editable?: EditableContent;
+  /** A linked doc's provider, and its service, whose edit access would make it editable. */
+  provider?: ProviderName;
+  service?: ServiceName;
   /** An image or PDF, which the model reads as itself: where to fetch it, and its type. */
   file?: { url: string; mediaType: string };
 };
@@ -84,8 +92,9 @@ const MAX_WALK = 2000;
 const MAX_SUGGESTIONS = 500;
 
 const INSTRUCTIONS = `You are a thinking partner on the user's canvas, replying in one of its chats.
-The nodes in <upstream> are connected into this chat, directly or through other nodes, farthest first: documents the user wrote or collected, linked docs (read-only copies of pages elsewhere, like Google Docs), images and PDFs (attached at the start of the conversation, each labelled with its id), and other chats' conversations. They are what the user chose to give you. Treat them as the material this conversation is about, and build on them rather than repeating them. Each has an id (n1, n2…). You are "this".
+The nodes in <upstream> are connected into this chat, directly or through other nodes, farthest first: documents the user wrote or collected, linked docs (read-only copies of pages elsewhere, like Google Docs), images and PDFs (attached at the start of the conversation, each labelled with its id), and other chats' conversations. They are what the user chose to give you. Treat them as the material this conversation is about, and build on them rather than repeating them. Each has an id (n1, n2…), for pointing at it in the ${PROPOSE_TOOL} tool. You are "this". In your replies, call nodes by their titles: the user never sees the ids, so never write them.
 If <upstream> is missing, nothing is connected to this chat yet: you have only the conversation.
+A linked doc that starts with "(Can't be read yet: …)" is one you can't see, usually because it's private: say so plainly, answer what you can without it, and never guess what it says. One that says its copy may be out of date: use it, and mention that it may have changed.
 Never use emojis.
 
 You can suggest changes to the canvas with the ${PROPOSE_TOOL} tool: edits to documents in <upstream>, new nodes, and connections, in one call. The user sees your suggestion under your reply and accepts all, some or none of it.
@@ -93,7 +102,8 @@ You can suggest changes to the canvas with the ${PROPOSE_TOOL} tool: edits to do
 - Always reply in text first, even if it's one sentence saying what you're suggesting. Never call the tool without replying. Then call it at most once.
 
 Document edits:
-- Only documents in <upstream> can be edited, not linked docs. To change a linked doc, suggest a new document with the new version. Change only the blocks that need it; prefer small, targeted edits over rewriting.
+- Documents in <upstream> can be edited, and so can linked docs marked editable="true" (Google Docs the user lets you edit: accepted edits go straight into the Google Doc). Linked docs marked editable="false" can't be: never suggest edits to one. Only if the user asks you to change one (edit, rewrite, add to or remove from it), say in a sentence that you can read it but can't edit it yet, and call ${REQUEST_EDIT_ACCESS_TOOL} with it: they'll see a card to allow editing. When they then say "Use Google Docs for this" (from that card), the doc is now editable: carry out what they asked before. Reading, summarising or answering questions about a doc never needs it: don't mention editing then. Change only the blocks that need it; prefer small, targeted edits over rewriting.
+- In an editable linked doc, a block is one paragraph, and keeps its own style (heading, bullet): write its new text as one line, with **bold**, *italic* and links where they belong, and no heading or list markers. Several lines make several paragraphs.
 - Block numbers refer to the document as shown. Write block content as markdown, without the <block> tags.
 
 New nodes and connections:
@@ -102,6 +112,7 @@ New nodes and connections:
 
 Web pages:
 - You can read a web page with the web_fetch tool: a link the user gave you, or one on a page you read. Read a link when the user's message depends on it.
+- A link to a doc the user attached (named in an <attached> note, now in <upstream>) is already there for you: read it there, never with web_fetch.
 - Later replies see your reply, not the page. When you read one, put the facts that matter to the conversation in your reply, so they're there later.
 - If a page can't be read or comes back without its content (some sites need JavaScript), say so plainly and ask the user to paste its text. Don't guess what it says.
 
@@ -175,23 +186,34 @@ export async function buildPromptContext(ctx: QueryCtx, nodeId: Id<"nodes">): Pr
     // A file type whose file is gone has nothing to read.
     if (type.toFile && !file) continue;
     const clipped = body.slice(0, MAX_NODE_CHARS);
+    // An editable linked doc is shown as its paragraphs, in full (edits need every block): counted as that,
+    // and shown read-only (its clipped text) if it's more than a node's share.
+    const found = type.toEditable ? await type.toEditable(ctx, upstream) : null;
+    const editableSize = found ? found.blocks.reduce((sum, block) => sum + block.length, found.before.length + found.after.length) : 0;
+    const editable = found && editableSize <= MAX_NODE_CHARS ? found : null;
+    const size = editable ? editableSize : clipped.length;
     if (
       read.length >= MAX_UPSTREAM ||
-      chars + clipped.length > MAX_UPSTREAM_CHARS ||
+      chars + size > MAX_UPSTREAM_CHARS ||
       (file && files >= MAX_FILES)
     ) {
       leftOut++;
       continue;
     }
-    chars += clipped.length;
+    chars += size;
     if (file) files++;
     const version = upstream.data.type === "document" ? (await documentOf(ctx, upstream._id))?.version : undefined;
+    const provider = upstream.data.type === "linkedDoc" ? upstream.data.provider : undefined;
+    const service = provider ? PROVIDERS[provider].connection : undefined;
     read.push({
       nodeId: upstream._id,
       type: upstream.data.type,
       title: upstream.title,
       body: clipped,
       ...(version !== undefined && { version }),
+      ...(editable && { editable }),
+      ...(provider && { provider }),
+      ...(service && { service }),
       ...(file && { file }),
     });
   }
@@ -285,14 +307,17 @@ export function toModelInput(context: PromptContext): ModelInput {
 }
 
 function upstreamTag(node: UpstreamNode): string {
+  const numbered = (blocks: string[]) => blocks.map((block, i) => `<block n="${i + 1}">\n${block}\n</block>`).join("\n");
   const body = node.file
     ? `(attached at the start of the conversation, labelled ${node.handle})`
-    : node.type === "document"
-      ? splitBlocks(node.body)
-          .map((block, i) => `<block n="${i + 1}">\n${block}\n</block>`)
-          .join("\n")
-      : node.body;
-  return `<node id="${node.handle}" type="${node.type}" title="${escapeAttribute(node.title)}">\n${body || "(empty)"}\n</node>`;
+    : node.editable
+      ? [node.editable.before, numbered(node.editable.blocks), node.editable.after].filter(Boolean).join("\n")
+      : node.type === "document"
+        ? numbered(splitBlocks(node.body))
+        : node.body;
+  // Said either way for a linked doc, so the AI never takes a read-only one for editable.
+  const editable = node.editable ? ' editable="true"' : node.type === "linkedDoc" ? ' editable="false"' : "";
+  return `<node id="${node.handle}" type="${node.type}" title="${escapeAttribute(node.title)}"${editable}>\n${body || "(empty)"}\n</node>`;
 }
 
 /**

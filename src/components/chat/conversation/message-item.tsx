@@ -7,6 +7,7 @@ import { SuggestionCard, SuggestionPlaceholder, type Suggestion } from "../sugge
 import { MessageActions } from "./message-actions";
 import { MessageAttachments } from "./message-attachments";
 import { MessagePages } from "./message-pages";
+import { EditAccessCard, WaitingDocs } from "@/components/connections/connect-card";
 import { ReplyInterrupted } from "./reply-interrupted";
 import { ReplySteps } from "./reply-steps";
 
@@ -18,6 +19,7 @@ export function MessageItem({
   reads,
   onRetry,
   onBranch,
+  onSend,
 }: {
   message: Doc<"messages">;
   /** The changes this reply suggested, if any. */
@@ -30,6 +32,8 @@ export function MessageItem({
   onRetry?: () => void;
   /** Adds Branch from here to the actions under a finished reply. */
   onBranch?: () => void;
+  /** Sends a message in its chat, from a card in the reply (the last one only). */
+  onSend?: (content: string) => Promise<void>;
 }) {
   const isReply = message.role !== "user";
   return (
@@ -44,13 +48,18 @@ export function MessageItem({
           suggested={!!suggestion || !!message.draftingSuggestion}
         />
       </RenderIf>
-      {/* With the steps line above, it says "Thinking…", so the bubble doesn't too. */}
-      <MessageBubble message={message} thinking={!(isReply && reads)} />
+      {/* Files sent with a message sit above it, like what it's about. */}
       <RenderIf condition={!isReply && !!message.attachments?.length}>
         <MessageAttachments message={message} />
       </RenderIf>
+      {/* With the steps line above, it says "Thinking…", so the bubble doesn't too. */}
+      <MessageBubble message={message} thinking={!(isReply && reads)} />
+      <RenderIf condition={!isReply && !!message.attachments?.length}>
+        <WaitingDocs nodeIds={message.attachments ?? []} afterSend />
+      </RenderIf>
       <RenderIf condition={isReply && !message.isStreaming}>
         <MessagePages message={message} />
+        <EditAccessCard message={message} onUse={onSend} />
       </RenderIf>
       {suggestion && <SuggestionCard suggestion={suggestion} />}
       <RenderIf condition={!suggestion && !!message.isStreaming && !!message.draftingSuggestion}>

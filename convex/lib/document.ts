@@ -100,7 +100,19 @@ export function previewEdits(markdown: string, edits: DocumentEdit[]): PreviewBl
 
 /** The edits as before/after pairs, in document order, for showing the user. */
 export function describeEdits(markdown: string, edits: DocumentEdit[]): DocumentChange[] {
-  const blocks = splitBlocks(markdown);
+  return describeBlockEdits(splitBlocks(markdown), edits);
+}
+
+/**
+ * Throws DocumentEditError unless `edits` fit these blocks: for content
+ * that comes as blocks already (a linked doc's paragraphs), not markdown.
+ */
+export function checkBlockEdits(blocks: string[], edits: DocumentEdit[]): void {
+  planEdits(blocks, edits);
+}
+
+/** describeEdits, for content that comes as blocks already. */
+export function describeBlockEdits(blocks: string[], edits: DocumentEdit[]): DocumentChange[] {
   planEdits(blocks, edits);
   const position = (edit: DocumentEdit) => (edit.type === "insert" ? edit.after + 0.5 : edit.block);
   return [...edits]

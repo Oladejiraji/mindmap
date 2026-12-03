@@ -41,6 +41,12 @@ export const authComponent = createClient<DataModel>(components.betterAuth, {
       onDelete: async (ctx, authUser) => {
         const user = await findUser(ctx, authUser._id);
         if (user) await ctx.db.delete(user._id);
+        // Their sign-ins to other services (Google…) go with them.
+        const connections = await ctx.db
+          .query("connections")
+          .withIndex("by_userId_and_service", (q) => q.eq("userId", authUser._id))
+          .take(50);
+        for (const connection of connections) await ctx.db.delete(connection._id);
       },
     },
   },

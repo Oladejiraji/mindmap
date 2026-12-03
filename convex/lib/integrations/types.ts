@@ -1,5 +1,47 @@
-/** What a provider's fetch gives back: the page as markdown, or why it couldn't be read. */
-export type Fetched = { ok: true; title: string; content: string } | { ok: false; problem: string };
+import { v, type Infer } from "convex/values";
+import type { AccessNeed } from "../connections/services";
+import type { DocumentEdit } from "../document";
+
+/**
+ * A page as the AI can edit it: numbered paragraphs, each with where it
+ * sits at the provider, and what's around them (shown, not editable). Only
+ * for a page read as someone allowed to edit it, at `revisionId`.
+ */
+export const editableDocValidator = v.object({
+  revisionId: v.string(),
+  blocks: v.array(v.object({ text: v.string(), start: v.number(), end: v.number(), last: v.boolean() })),
+  before: v.string(),
+  after: v.string(),
+});
+export type EditableDoc = Infer<typeof editableDocValidator>;
+
+/**
+ * What a provider's fetch gives back: the page as markdown (and, read as
+ * someone allowed to edit it, as editable paragraphs), or why it couldn't
+ * be read, and what its owner could do about it (connect a service, or
+ * use an account that can open it).
+ */
+export type Fetched =
+  | {
+      ok: true;
+      title: string;
+      content: string;
+      editable?: EditableDoc;
+      /** Its owner is connected but it couldn't be read as them, so it was read as public, read-only: why. */
+      editProblem?: string;
+    }
+  | { ok: false; problem: string; needs?: AccessNeed };
+
+export type FetchOptions = {
+  /** For tests. */
+  fetchFn?: typeof fetch;
+  /**
+   * The doc owner's token for the provider's service, if they've connected
+   * it. With one, the page is read as them, public or not, so it comes back
+   * editable; without, a public page is read without a token, read-only.
+   */
+  accessToken?: () => Promise<string | null>;
+};
 
 /**
  * A place linked docs come from (Google Docs, later Notion…). Plain
@@ -22,6 +64,15 @@ export type Provider = {
    * asks for a new one after a refresh.
    */
   thumbnailUrl: (externalId: string, version?: number) => string;
-  /** Reads the page. Runs in an action. `fetchFn` is for tests. */
-  fetch: (externalId: string, fetchFn?: typeof fetch) => Promise<Fetched>;
+  /** The service whose connection reads its private pages, if any. */
+  connection?: AccessNeed["service"];
+  /** Reads the page. Runs in an action. */
+  fetch: (externalId: string, options?: FetchOptions) => Promise<Fetched>;
+  /**
+   * Applies edits to the page's numbered paragraphs, as read in `editable`,
+   * with a token allowed to edit it; refused, saying why, if the page has
+   * moved on since. Runs in an action. Only providers whose pages can be
+   * edited have it.
+   */
+  edit?: (externalId: string, editable: EditableDoc, edits: DocumentEdit[], token: string, fetchFn?: typeof fetch) => Promise<{ ok: true } | { ok: false; problem: string }>;
 };
