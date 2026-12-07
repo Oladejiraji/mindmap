@@ -137,7 +137,10 @@ export const setGeneratedTitle = internalMutation({
     const title = normalizeTitle(args.title, "Node title");
     await ctx.db.patch(node._id, { title });
     const project = await ctx.db.get(node.projectId);
-    if (project?.name === UNTITLED) await ctx.db.patch(project._id, { name: title, updatedAt: Date.now() });
+    // A project still untitled, or named from the first message as a stand-in, takes its chat's name.
+    if (project && (project.name === UNTITLED || project.autoNamed)) {
+      await ctx.db.patch(project._id, { name: title, autoNamed: undefined, updatedAt: Date.now() });
+    }
     return null;
   },
 });

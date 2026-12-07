@@ -31,10 +31,19 @@ export const get = userQuery({
  * turns into it, rather than both showing while the first message sends.
  */
 export const create = userMutation({
-  args: { name: v.optional(v.string()) },
+  args: {
+    name: v.optional(v.string()),
+    /** The name is a stand-in, taken from the first message: naming its first chat names the project too. */
+    autoNamed: v.optional(v.boolean()),
+  },
   handler: async (ctx, args) => {
     const name = normalizeTitle(args.name ?? UNTITLED, "Project name");
-    const projectId = await ctx.db.insert("projects", { userId: ctx.userId, name, updatedAt: Date.now() });
+    const projectId = await ctx.db.insert("projects", {
+      userId: ctx.userId,
+      name,
+      ...(args.autoNamed && { autoNamed: true }),
+      updatedAt: Date.now(),
+    });
     const chatId = await insertNode(ctx, {
       projectId,
       userId: ctx.userId,
@@ -51,7 +60,7 @@ export const rename = userMutation({
   handler: async (ctx, args) => {
     await requireProject(ctx, args.projectId);
     const name = normalizeTitle(args.name, "Project name");
-    await ctx.db.patch(args.projectId, { name, updatedAt: Date.now() });
+    await ctx.db.patch(args.projectId, { name, autoNamed: undefined, updatedAt: Date.now() });
     return null;
   },
 });

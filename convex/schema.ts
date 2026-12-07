@@ -104,6 +104,8 @@ export default defineSchema({
   projects: defineTable({
     userId: v.string(),
     name: v.string(),
+    /** Its name is a stand-in from the first message, until its first chat is named or you rename it. */
+    autoNamed: v.optional(v.boolean()),
     updatedAt: v.number(),
     orgId: v.optional(v.id("organizations")),
     /** How many AI replies are being written in this project right now (its tab shows a spinner). */
