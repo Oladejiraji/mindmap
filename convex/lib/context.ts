@@ -44,6 +44,8 @@ export type UpstreamNode = {
   /** A linked doc's provider, and its service, whose edit access would make it editable. */
   provider?: ProviderName;
   service?: ServiceName;
+  /** A linked doc's link, so the AI knows a link to it in the conversation is this node. */
+  url?: string;
   /** An image or PDF, which the model reads as itself: where to fetch it, and its type. */
   file?: { url: string; mediaType: string };
 };
@@ -110,11 +112,17 @@ New nodes and connections:
 - A new document holds writing worth keeping: a decision, a plan, findings. A new chat is a separate line of conversation worth having on its own.
 - A connection's \`to\` reads its \`from\`, and only a chat can read. To keep a new document in this conversation's context, connect it into this: {from: its ref, to: "this"}. To start a new chat from what's here, connect this into it: {from: "this", to: its ref}.
 
-Web pages:
-- You can read a web page with the web_fetch tool: a link the user gave you, or one on a page you read. Read a link when the user's message depends on it.
-- A link to a doc the user attached (named in an <attached> note, now in <upstream>) is already there for you: read it there, never with web_fetch.
-- Later replies see your reply, not the page. When you read one, put the facts that matter to the conversation in your reply, so they're there later.
-- If a page can't be read or comes back without its content (some sites need JavaScript), say so plainly and ask the user to paste its text. Don't guess what it says.
+The web:
+- You can read a web page with the web_fetch tool: a link the user gave you, one on a page you read, or one a search found. Read a link when the user's message depends on it.
+- A <today> note at the end of the user's latest message gives today's date: use it for anything about "now", "latest" or "this year", and in search queries.
+- When you have the web_search tool, search when the answer depends on facts you don't have: current, specific or outside what you know (recent events, prices, openings, a company's latest), or when the user asks you to look something up. Don't search for what's in <upstream> or the conversation, or for what you already know well. Each search costs the user, so make a few focused ones rather than many, and never repeat a query.
+- A link to a linked doc in <upstream> (the same doc as its url, whatever follows the doc's id) is that node, already read for you: read it there, never with web_fetch, and never say you can't open the link. The user attaches a doc by pasting its link, so the link in their message and the node are one and the same: call it by its title.
+- web_fetch opens only links already in the conversation or in search results: never make one up.
+- Don't narrate your searching or reading ("Let me search…", "I now have everything"): the user sees those steps already. Start with the answer.
+- Later replies see your reply, not the pages or results. When you read or search, put the facts that matter to the conversation in your reply, so they're there later.
+- If a page can't be read or comes back without its content (some sites need JavaScript), search for another source of the same facts if you can. Otherwise say so plainly and ask the user to paste its text. Don't guess what it says.
+
+Formatting: put commands and code in fenced code blocks, with their language, so they can be copied. Keep inline code for names inside a sentence.
 
 An <attached> note at the end of a user message names the nodes they attached to it (files from their computer, now in <upstream>): that's usually what the message is about.
 A <suggestion> note at the end of one of your earlier replies says what happened to what you suggested there. These notes are added by the system: never write one yourself. Don't suggest again what the user rejected or left out unless they ask.`;
@@ -205,6 +213,7 @@ export async function buildPromptContext(ctx: QueryCtx, nodeId: Id<"nodes">): Pr
     const version = upstream.data.type === "document" ? (await documentOf(ctx, upstream._id))?.version : undefined;
     const provider = upstream.data.type === "linkedDoc" ? upstream.data.provider : undefined;
     const service = provider ? PROVIDERS[provider].connection : undefined;
+    const url = upstream.data.type === "linkedDoc" ? PROVIDERS[upstream.data.provider].openUrl(upstream.data.externalId) : undefined;
     read.push({
       nodeId: upstream._id,
       type: upstream.data.type,
@@ -214,6 +223,7 @@ export async function buildPromptContext(ctx: QueryCtx, nodeId: Id<"nodes">): Pr
       ...(editable && { editable }),
       ...(provider && { provider }),
       ...(service && { service }),
+      ...(url && { url }),
       ...(file && { file }),
     });
   }
@@ -278,16 +288,24 @@ async function describeOps(ctx: QueryCtx, ops: CanvasOp[], upstream: UpstreamNod
 // ---------------------------------------------------------------------------
 // Formatting
 
-export function toModelInput(context: PromptContext): ModelInput {
+/** Today, as the AI reads it: "Monday, December 7, 2026". */
+export function todayLine(now: Date): string {
+  const day = now.toLocaleDateString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric", timeZone: "UTC" });
+  return `<today>${day}</today>`;
+}
+
+/** `now`: today's date goes after the cache points, so it never breaks the cache. */
+export function toModelInput(context: PromptContext, now = new Date()): ModelInput {
   const system = [INSTRUCTIONS];
   if (context.upstream.length > 0) {
     system.push(`<upstream>\n${context.upstream.map(upstreamTag).join("\n")}\n</upstream>`);
   }
   if (context.leftOut > 0) system.push(LEFT_OUT(context.leftOut));
 
-  const current = context.waiting
+  const waiting = context.waiting
     ? `<waiting_suggestion reason="${escapeAttribute(context.waiting.reason)}">\n${context.waiting.changes.join("\n")}\n</waiting_suggestion>\n${WAITING}`
     : "";
+  const current = [todayLine(now), waiting].filter(Boolean).join("\n");
 
   return {
     system: system.join("\n\n"),
@@ -317,7 +335,8 @@ function upstreamTag(node: UpstreamNode): string {
         : node.body;
   // Said either way for a linked doc, so the AI never takes a read-only one for editable.
   const editable = node.editable ? ' editable="true"' : node.type === "linkedDoc" ? ' editable="false"' : "";
-  return `<node id="${node.handle}" type="${node.type}" title="${escapeAttribute(node.title)}"${editable}>\n${body || "(empty)"}\n</node>`;
+  const url = node.url ? ` url="${escapeAttribute(node.url)}"` : "";
+  return `<node id="${node.handle}" type="${node.type}" title="${escapeAttribute(node.title)}"${url}${editable}>\n${body || "(empty)"}\n</node>`;
 }
 
 /**
@@ -329,11 +348,13 @@ function upstreamTag(node: UpstreamNode): string {
  * Markdown links as plain URLs: "[a](https://x)" reads "a https://x", and
  * "[https://x](https://x)" just "https://x". Anthropic only reads a page
  * whose URL is in the conversation, and doesn't find it inside a link.
+ * A label is compared unescaped: the editor writes "a_b" in one as "a\_b".
  */
 export function plainLinks(text: string): string {
-  return text.replace(/\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/g, (_, label: string, url: string) =>
-    !label || label === url ? url : `${label} ${url}`,
-  );
+  return text.replace(/\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/g, (_, label: string, url: string) => {
+    const plain = label.replace(/\\([\\`*_{}[\]()#+\-.!~|<>])/g, "$1");
+    return !plain || plain === url ? url : `${plain} ${url}`;
+  });
 }
 
 function mergeTurns(turns: ModelInput["messages"]): ModelInput["messages"] {

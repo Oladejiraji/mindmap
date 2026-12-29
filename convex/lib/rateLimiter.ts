@@ -30,6 +30,14 @@ export const rateLimiter = new RateLimiter(components.rateLimiter, {
     rate: 300,
     period: DAY,
   },
+
+  // Web searches a user's replies can make in a day. Counted after each
+  // reply, by how many it made; once it's used up, replies don't search.
+  webSearchDaily: {
+    kind: "fixed window",
+    rate: 50,
+    period: DAY,
+  },
 });
 
 type Bucket = "standardWrite" | "llmRequest" | "llmRequestDaily";

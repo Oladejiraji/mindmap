@@ -57,6 +57,28 @@ describe("buildPromptContext", () => {
     expect((await read(chatId))?.upstream[0]).toMatchObject({ type: "chat", body: "User: Price?\n\nAssistant: $18." });
   });
 
+  test("a linked doc carries its link, so a link to it in the chat reads as that node", async () => {
+    const { t, projectId, chatId, connect, read } = await canvas();
+    const linked = await t.run(async (ctx) => {
+      const userId = (await ctx.db.get(projectId))!.userId;
+      const nodeId = await ctx.db.insert("nodes", {
+        projectId,
+        userId,
+        title: "Resume",
+        position: { x: 0, y: 0 },
+        data: { type: "linkedDoc", provider: "googleDocs", externalId: "doc123" },
+      });
+      await ctx.db.insert("linkedDocs", { projectId, userId, nodeId, content: "Lorem ipsum.", fetchedAt: Date.now() });
+      return nodeId;
+    });
+    await connect(linked, chatId);
+    const context = await read(chatId);
+    expect(context?.upstream[0]).toMatchObject({ url: "https://docs.google.com/document/d/doc123/edit" });
+    expect(toModelInput(context!).system).toContain(
+      '<node id="n1" type="linkedDoc" title="Resume" url="https://docs.google.com/document/d/doc123/edit" editable="false">',
+    );
+  });
+
   test("a connected group is read as its members, not what's connected into them", async () => {
     const { alice, projectId, chatId, doc, connect, read } = await canvas();
     const a = await doc("A", "one");
@@ -132,7 +154,8 @@ describe("toModelInput", () => {
   test("a waiting suggestion goes after the thread, in `current`", () => {
     const input = toModelInput({ ...context([]), waiting: { reason: "Adds a plan doc", changes: ['new document new1: "Plan"'] } });
     expect(input.current).toContain('<waiting_suggestion reason="Adds a plan doc">\nnew document new1: "Plan"');
-    expect(toModelInput(context([])).current).toBe("");
+    // Otherwise just today's date.
+    expect(toModelInput(context([]), new Date("2026-12-07T12:00:00Z")).current).toBe("<today>Monday, December 7, 2026</today>");
   });
 
   test("says when nodes were left out to fit", () => {
@@ -146,5 +169,10 @@ describe("plainLinks", () => {
     expect(plainLinks(`[${url}](${url})`)).toBe(url);
     expect(plainLinks(`See [the posting](${url}) and [](https://a.co/b).`)).toBe(`See the posting ${url} and https://a.co/b.`);
     expect(plainLinks("No [links](here) or [notes] at all")).toBe("No [links](here) or [notes] at all");
+  });
+
+  test("reads a link whose label the editor escaped as the link alone", () => {
+    const url = "https://docs.google.com/document/d/1Zx_80/edit?tab=t.0#heading=h.y7";
+    expect(plainLinks(`[${url.replace("_", "\\_")}](${url})`)).toBe(url);
   });
 });

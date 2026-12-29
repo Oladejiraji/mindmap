@@ -168,19 +168,19 @@ describe("connecting", () => {
 describe("reading", () => {
   test("not connected, a public doc reads fine, without a token, read-only", async () => {
     const users = await linked({ connected: false });
-    expect(await shown(users, users.chatId)).toContain('type="linkedDoc" title="Resume" editable="false">\nPublic copy.');
+    expect(await shown(users, users.chatId)).toContain(`type="linkedDoc" title="Resume" url="${LINK}" editable="false">\nPublic copy.`);
   });
 
   test("connected, a public doc is read as its owner, editable from the start: nothing to ask for", async () => {
     const users = await linked();
     expect(calls.some((c) => c.url.includes("/export?format=md"))).toBe(false);
-    expect(await shown(users, users.chatId)).toContain('title="Resume" editable="true">');
+    expect(await shown(users, users.chatId)).toContain(`title="Resume" url="${LINK}" editable="true">`);
   });
 
   test("asked to edit, it's read as its owner from then on, numbered for the AI, and ready to ask again", async () => {
     const users = await editing();
     expect(await shown(users, users.chatId)).toContain(
-      'type="linkedDoc" title="Resume" editable="true">\n<block n="1">\nRaji\n</block>\n<block n="2">\nDesigner\n</block>',
+      `type="linkedDoc" title="Resume" url="${LINK}" editable="true">\n<block n="1">\nRaji\n</block>\n<block n="2">\nDesigner\n</block>`,
     );
     expect(await users.alice.query(api.linkedDocs.editStateOf, { nodeIds: [users.docId] })).toEqual([{ nodeId: users.docId, state: "ready" }]);
   });
@@ -245,7 +245,7 @@ describe("editing, when things don't fit", () => {
   test("an editable doc too big for the AI's share of the context is shown read-only", async () => {
     google.paragraphs = Array.from({ length: 1200 }, (_, i) => `Paragraph ${i} `.repeat(10));
     const users = await editing();
-    expect(await shown(users, users.chatId)).toContain('title="Resume" editable="false">');
+    expect(await shown(users, users.chatId)).toContain(`title="Resume" url="${LINK}" editable="false">`);
   });
 
   test("an edit Google won't apply says so, rather than that the doc changed", async () => {
