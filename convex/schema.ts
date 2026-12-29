@@ -56,6 +56,18 @@ export const editAccessNeedValidator = v.object({
   attempted: v.boolean(),
 });
 
+/** A web search a reply made: what it searched for, or that it failed. */
+export const searchValidator = v.object({
+  query: v.string(),
+  failed: v.optional(v.boolean()),
+});
+
+/** A web page a reply's text cites, from its searches. */
+export const sourceValidator = v.object({
+  url: v.string(),
+  title: v.optional(v.string()),
+});
+
 /** A web page a reply read: its title, if it had one, or that it couldn't be read. */
 export const pageReadValidator = v.object({
   url: v.string(),
@@ -104,6 +116,8 @@ export default defineSchema({
   projects: defineTable({
     userId: v.string(),
     name: v.string(),
+    /** Its name is a stand-in from the first message, until its first chat is named or you rename it. */
+    autoNamed: v.optional(v.boolean()),
     updatedAt: v.number(),
     orgId: v.optional(v.id("organizations")),
     /** How many AI replies are being written in this project right now (its tab shows a spinner). */
@@ -314,8 +328,19 @@ export default defineSchema({
     ),
     /** The web pages a reply read, in order, including ones it couldn't. */
     pages: v.optional(v.array(pageReadValidator)),
-    /** While streaming: the URL it's reading now. Cleared when the read ends. */
-    reading: v.optional(v.string()),
+    /** The web searches a reply made, in order, including ones that failed. */
+    searches: v.optional(v.array(searchValidator)),
+    /** The web pages from its searches: the ones its text cites, or else the top results. */
+    sources: v.optional(v.array(sourceValidator)),
+    /**
+     * While streaming: the web step it's on (a search, or a page it's
+     * reading), for the chat to say. It stays once the step ends, until the
+     * next step, the text going on, or the reply closing, so what the chat
+     * says only moves forward.
+     */
+    activity: v.optional(
+      v.object({ kind: v.union(v.literal("search"), v.literal("read")), target: v.string() }),
+    ),
   }).index("by_chatId_and_index", ["chatId", "index"]),
 
   /**

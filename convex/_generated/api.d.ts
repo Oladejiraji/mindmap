@@ -66,6 +66,7 @@ import type * as projectViews from "../projectViews.js";
 import type * as projects from "../projects.js";
 import type * as purge from "../purge.js";
 import type * as search from "../search.js";
+import type * as searches from "../searches.js";
 import type * as seed from "../seed.js";
 import type * as suggestions from "../suggestions.js";
 import type * as tabs from "../tabs.js";
@@ -136,6 +137,7 @@ declare const fullApi: ApiFromModules<{
   projects: typeof projects;
   purge: typeof purge;
   search: typeof search;
+  searches: typeof searches;
   seed: typeof seed;
   suggestions: typeof suggestions;
   tabs: typeof tabs;

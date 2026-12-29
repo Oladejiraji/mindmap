@@ -25,10 +25,18 @@ import { useInitialOrg } from "./initial-org";
  * its card.
  */
 
-/** A project's name from what was typed: its first line, cut at a word. */
+/**
+ * A stand-in name from what was typed, until the chat's own title names
+ * the project: its first line, without links, cut at a word. Empty if
+ * that leaves nothing (a message that starts with a link).
+ */
 const MAX_NAME = 60;
 function nameFrom(text: string): string {
-  const line = text.trim().split("\n")[0].trim();
+  const line = (text.trim().split("\n")[0] ?? "")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/<?https?:\/\/\S+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
   if (line.length <= MAX_NAME) return line;
   const cut = line.slice(0, MAX_NAME);
   return `${cut.slice(0, cut.lastIndexOf(" ") > 20 ? cut.lastIndexOf(" ") : MAX_NAME)}…`;
@@ -61,7 +69,8 @@ export function NewProjectComposer() {
   // Rejecting keeps the text in the box for another try.
   const start = async (content: string) => {
     try {
-      created.current ??= await createProject({ name: nameFrom(content) });
+      const name = nameFrom(content);
+      created.current ??= await createProject({ ...(name && { name }), autoNamed: true });
       const { projectId, chatId } = created.current;
       const attachments = await files.commit({ projectId, chatId });
       await sendMessage({ nodeId: chatId, content, ...(attachments.length > 0 && { attachments }) });

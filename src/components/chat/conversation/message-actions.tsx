@@ -9,10 +9,10 @@ import { Tip } from "@/components/ui/tooltip";
 
 // Icon swap (interfaces.dev): the incoming icon grows from 0.25 and
 // unblurs as the outgoing one does the reverse
-const iconSwap =
+export const iconSwap =
   "absolute transition-[opacity,scale,filter] duration-200 ease-out motion-reduce:transition-opacity";
-const iconIn = "scale-100 opacity-100 blur-0";
-const iconOut = "scale-[0.25] opacity-0 blur-[4px]";
+export const iconIn = "scale-100 opacity-100 blur-0";
+export const iconOut = "scale-[0.25] opacity-0 blur-[4px]";
 
 const action =
   "flex h-6 cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-caption-lg text-fg-tertiary outline-none transition-colors hover:bg-transparent-hover hover:text-fg-primary focus-visible:ring-3 focus-visible:ring-ring/50 [&_svg]:size-3.5";

@@ -57,7 +57,7 @@ export const send = llmMutation({
       index,
       ...(attachments.length > 0 && { attachments }),
     });
-    await startReply(ctx, chatId, node, index + 1, node.title === UNTITLED ? content : undefined);
+    await startReply(ctx, ctx.userId, chatId, node, index + 1, node.title === UNTITLED ? content : undefined);
     return null;
   },
 });
@@ -73,7 +73,7 @@ export const retry = llmMutation({
     if (last?.role !== "assistant" || last.interrupted !== "failed") {
       throw new ConvexError({ code: "NOTHING_TO_RETRY", message: "The last reply didn't fail" });
     }
-    await startReply(ctx, chatId, node, last.index + 1);
+    await startReply(ctx, ctx.userId, chatId, node, last.index + 1);
     return null;
   },
 });
@@ -99,6 +99,8 @@ export const respond = internalAction({
   args: {
     nodeId: v.id("nodes"),
     messageId: v.id("messages"),
+    /** Who sent the message it answers: their day's web searches are what it can use. */
+    userId: v.string(),
     /** Set when the node is still untitled: name it from this message. */
     titleFrom: v.optional(v.string()),
   },
@@ -106,7 +108,7 @@ export const respond = internalAction({
     // So the reply reads the latest of each linked doc.
     await refreshUpstream(ctx, args.nodeId);
     await Promise.all([
-      streamAssistantResponse(ctx, args.nodeId, args.messageId),
+      streamAssistantResponse(ctx, args.nodeId, args.messageId, args.userId),
       args.titleFrom && maybeGenerateTitle(ctx, args.nodeId, args.titleFrom),
     ]);
     return null;
@@ -122,6 +124,7 @@ export const getContext = internalQuery({
 
 async function startReply(
   ctx: MutationCtx,
+  userId: string,
   chatId: Id<"chats">,
   node: Doc<"nodes">,
   index: number,
@@ -138,7 +141,7 @@ async function startReply(
   await ctx.db.patch(chatId, { isStreaming: true });
   await countReply(ctx, node.projectId, +1);
   await ctx.db.patch(node.projectId, { updatedAt: Date.now() });
-  await ctx.scheduler.runAfter(0, internal.chat.respond, { nodeId: node._id, messageId, titleFrom });
+  await ctx.scheduler.runAfter(0, internal.chat.respond, { nodeId: node._id, messageId, userId, titleFrom });
   await ctx.scheduler.runAfter(REPLY_TIMEOUT_MS, internal.messages.expireReply, { messageId });
 }
 

@@ -9,8 +9,8 @@ import { unplacedOpValidator } from "./lib/canvasOps";
 import { placeOps } from "./lib/suggestions";
 import { userQuery } from "./lib/functions";
 import { countReply } from "./lib/replying";
-import { MAX_PAGE_READS } from "./lib/models";
-import { editAccessNeedValidator, pageReadValidator } from "./schema";
+import { MAX_PAGE_READS, MAX_SEARCHES } from "./lib/models";
+import { editAccessNeedValidator, pageReadValidator, searchValidator, sourceValidator } from "./schema";
 
 /** A reply's pages are kept to what it can read, with room for retries. */
 const MAX_PAGES = MAX_PAGE_READS * 2;
@@ -56,7 +56,8 @@ export const patchStreamingContent = internalMutation({
   handler: async (ctx, args): Promise<{ closed: boolean }> => {
     const message = await getMessage(ctx, args.messageId);
     if (!message.isStreaming) return { closed: true };
-    await ctx.db.patch(args.messageId, { content: args.content });
+    // The text going on: whatever web step it was on is over.
+    await ctx.db.patch(args.messageId, { content: args.content, activity: undefined });
     return { closed: false };
   },
 });
@@ -71,7 +72,7 @@ export const startDraftingSuggestion = internalMutation({
   handler: async (ctx, args): Promise<{ closed: boolean }> => {
     const message = await getMessage(ctx, args.messageId);
     if (!message.isStreaming) return { closed: true };
-    await ctx.db.patch(args.messageId, { content: args.content, draftingSuggestion: true });
+    await ctx.db.patch(args.messageId, { content: args.content, draftingSuggestion: true, activity: undefined });
     return { closed: false };
   },
 });
@@ -85,7 +86,7 @@ export const startReading = internalMutation({
   handler: async (ctx, args): Promise<{ closed: boolean }> => {
     const message = await getMessage(ctx, args.messageId);
     if (!message.isStreaming) return { closed: true };
-    await ctx.db.patch(args.messageId, { content: args.content, reading: args.url });
+    await ctx.db.patch(args.messageId, { content: args.content, activity: { kind: "read", target: args.url } });
     return { closed: false };
   },
 });
@@ -93,16 +94,44 @@ export const startReading = internalMutation({
 /**
  * A page read ended: adds it to the reply's pages, read or not. A page
  * read again (the model sometimes does) is listed once, as the latest read.
+ * Without a page, the read isn't listed (one the model shouldn't have tried).
  */
 export const finishReading = internalMutation({
-  args: { messageId: v.id("messages"), page: pageReadValidator },
+  args: { messageId: v.id("messages"), page: v.optional(pageReadValidator) },
   handler: async (ctx, args): Promise<{ closed: boolean }> => {
     const message = await getMessage(ctx, args.messageId);
     if (!message.isStreaming) return { closed: true };
-    const others = (message.pages ?? []).filter((page) => page.url !== args.page.url);
+    const { page } = args;
+    const others = (message.pages ?? []).filter((read) => read.url !== page?.url);
     await ctx.db.patch(args.messageId, {
-      pages: [...others, args.page].slice(0, MAX_PAGES),
-      reading: undefined,
+      pages: page ? [...others, page].slice(0, MAX_PAGES) : message.pages,
+    });
+    return { closed: false };
+  },
+});
+
+/**
+ * The reply started a web search: saves the text so far (it's paused while
+ * it searches) and what for, so the chat can say so.
+ */
+export const startSearching = internalMutation({
+  args: { messageId: v.id("messages"), content: v.string(), query: v.string() },
+  handler: async (ctx, args): Promise<{ closed: boolean }> => {
+    const message = await getMessage(ctx, args.messageId);
+    if (!message.isStreaming) return { closed: true };
+    await ctx.db.patch(args.messageId, { content: args.content, activity: { kind: "search", target: args.query } });
+    return { closed: false };
+  },
+});
+
+/** A web search ended: adds it to the reply's searches, found or not. */
+export const finishSearching = internalMutation({
+  args: { messageId: v.id("messages"), search: searchValidator },
+  handler: async (ctx, args): Promise<{ closed: boolean }> => {
+    const message = await getMessage(ctx, args.messageId);
+    if (!message.isStreaming) return { closed: true };
+    await ctx.db.patch(args.messageId, {
+      searches: [...(message.searches ?? []), args.search].slice(0, MAX_SEARCHES * 2),
     });
     return { closed: false };
   },
@@ -140,6 +169,8 @@ export const finishStreamingMessage = internalMutation({
     needsEditAccess: v.optional(
       v.array(editAccessNeedValidator),
     ),
+    /** The web pages its text cites. */
+    sources: v.optional(v.array(sourceValidator)),
   },
   handler: async (ctx, args) => {
     const message = await getMessage(ctx, args.messageId);
@@ -148,6 +179,7 @@ export const finishStreamingMessage = internalMutation({
       content: args.content,
       ...(args.failed && { interrupted: "failed" as const }),
       ...(args.needsEditAccess && { needsEditAccess: args.needsEditAccess }),
+      ...(args.sources && { sources: args.sources }),
     });
     const chat = await ctx.db.get(message.chatId);
     const node = chat && (await ctx.db.get(chat.nodeId));
@@ -195,14 +227,14 @@ export const expireReply = internalMutation({
 export async function closeReply(
   ctx: MutationCtx,
   message: Doc<"messages">,
-  fields: Partial<Pick<Doc<"messages">, "content" | "interrupted" | "needsEditAccess">>,
+  fields: Partial<Pick<Doc<"messages">, "content" | "interrupted" | "needsEditAccess" | "sources">>,
 ) {
   await ctx.db.patch(message._id, {
     ...fields,
     isStreaming: false,
     draftingSuggestion: undefined,
     draftSuggestion: undefined,
-    reading: undefined,
+    activity: undefined,
   });
   const chat = await ctx.db.get(message.chatId);
   if (!chat) throw new ConvexError("Chat not found");

@@ -11,10 +11,11 @@ import { hostOf } from "./message-pages";
 /*
  * What a reply did, in one quiet line above it, so the reply itself is
  * what you read. While it's written, the line says what's happening now
- * (reading, reading a web page, writing, drafting changes), each change
- * animating in. Once it's done, the line is the last step, and opens to
- * every step: the same context the backend builds (convex/lib/context.ts),
- * the web pages it read, then whether it suggested changes.
+ * (reading, searching the web, reading a web page, writing, drafting
+ * changes), each change animating in. Once it's done, the line is the
+ * last step, and opens to every step: the same context the backend builds
+ * (convex/lib/context.ts), its web searches and the pages it read, then
+ * whether it suggested changes.
  */
 
 /** `failed`: something it tried and couldn't do, marked so. */
@@ -31,7 +32,9 @@ function readsSummary(nodes: number, messages: number): string {
 
 /** What it's doing right now, while it's written. */
 function liveLabel(message: Doc<"messages">, reads: string[], priorMessages: number): string {
-  if (message.reading) return `Reading ${hostOf(message.reading)}…`;
+  // The web step it's on stays until the next one or the text going on, so this only moves forward.
+  if (message.activity?.kind === "search") return `Searching “${message.activity.target}”…`;
+  if (message.activity?.kind === "read") return `Reading ${hostOf(message.activity.target)}…`;
   if (message.draftingSuggestion) return "Drafting changes…";
   if (message.content.length > 0) return "Writing…";
   const summary = readsSummary(reads.length, priorMessages);
@@ -45,6 +48,13 @@ function sitesSummary(pages: Doc<"messages">["pages"] & {}): string {
   return more > 0 ? `${sites.slice(0, 2).join(" · ")} +${more}` : sites.join(" · ");
 }
 
+/** “frontend roles” · “react jobs” +1: a few searches, in a few words. */
+function queriesSummary(searches: Doc<"messages">["searches"] & {}): string {
+  const queries = [...new Set(searches.map((search) => `“${search.query}”`))];
+  const more = queries.length - 2;
+  return more > 0 ? `${queries.slice(0, 2).join(" · ")} +${more}` : queries.join(" · ");
+}
+
 /** Everything it did, in order, once it's done. */
 function doneSteps(message: Doc<"messages">, reads: string[], priorMessages: number, suggested: boolean): Step[] {
   const steps: Step[] = [];
@@ -56,13 +66,19 @@ function doneSteps(message: Doc<"messages">, reads: string[], priorMessages: num
   if (priorMessages > 0) {
     steps.push({ label: "Read the conversation", detail: readsSummary(0, priorMessages) });
   }
+  const searches = message.searches ?? [];
+  const found = searches.filter((search) => !search.failed);
+  const notFound = searches.filter((search) => search.failed);
+  // A failure before what worked, so a reply that got there doesn't end on one.
+  if (notFound.length > 0) steps.push({ label: "Couldn't search", detail: queriesSummary(notFound), failed: true });
+  if (found.length > 0) steps.push({ label: "Searched the web", detail: queriesSummary(found) });
   const pages = message.pages ?? [];
   const read = pages.filter((page) => !page.failed);
   const unread = pages.filter((page) => page.failed);
+  if (unread.length > 0) steps.push({ label: "Couldn't read", detail: sitesSummary(unread), failed: true });
   if (read.length > 0) {
     steps.push({ label: read.length === 1 ? "Read a web page" : "Read web pages", detail: sitesSummary(read) });
   }
-  if (unread.length > 0) steps.push({ label: "Couldn't read", detail: sitesSummary(unread), failed: true });
   const needs = message.needsEditAccess ?? [];
   const tried = needs.filter((doc) => doc.attempted);
   const asked = needs.filter((doc) => !doc.attempted);

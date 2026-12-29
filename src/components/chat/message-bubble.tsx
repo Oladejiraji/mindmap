@@ -8,6 +8,10 @@ import { cn } from "@/lib/utils";
 import { useAnimatedReplies } from "@/lib/preferences";
 import { STREAM_FADE_MS, rehypeStreamWords } from "@/lib/rehype-stream-words";
 import type { Doc } from "@convex/dataModel";
+import { CodeBlock } from "./code-block";
+
+/** Code blocks get a Copy button. */
+const COMPONENTS = { pre: CodeBlock };
 
 export function MessageBubble({
   message,
@@ -62,7 +66,7 @@ export function MessageBubble({
           <div className="markdown-body">
             {/* Default escapes raw HTML — never add rehype-raw without rehype-sanitize.
                 While streaming, each new word fades in as it arrives. */}
-            <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={fading ? [[rehypeStreamWords, { arrivals }]] : undefined}>
+            <Markdown remarkPlugins={[remarkGfm]} components={COMPONENTS} rehypePlugins={fading ? [[rehypeStreamWords, { arrivals }]] : undefined}>
               {message.content}
             </Markdown>
           </div>
